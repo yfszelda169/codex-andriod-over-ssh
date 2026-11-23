@@ -487,22 +487,15 @@ private fun WorkspaceSidebar(
     onOpenArchivedTasks: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val expandedProjects = remember(state.activeConnection?.id) { mutableStateMapOf<String, Boolean>() }
     var searchQuery by remember(state.activeConnection?.id) { mutableStateOf("") }
-    val displayedProjects = remember(state.projects, searchQuery) {
+    val filteredThreads = remember(state.threads, searchQuery) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
-            state.projects
-        } else {
-            state.projects.mapNotNull { project ->
-                val projectMatches = project.name.contains(query, true) || project.path.contains(query, true)
-                val matchingThreads = if (projectMatches) project.threads else project.threads.filter {
-                    it.title.contains(query, true) || it.cwd.contains(query, true)
-                }
-                project.copy(threads = matchingThreads).takeIf { matchingThreads.isNotEmpty() || projectMatches }
-            }
-        }
+        val sorted = state.threads.sortedByDescending { it.updatedAt }
+        if (query.isEmpty()) sorted
+        else sorted.filter { it.title.contains(query, true) || it.cwd.contains(query, true) }
     }
+    val pinnedThreads = filteredThreads.filter { it.isPinned }
+    val recentThreads = filteredThreads.filterNot { it.isPinned }
     Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant).statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -515,104 +508,81 @@ private fun WorkspaceSidebar(
         SidebarAction(Icons.Outlined.Add, "新任务", onNewThread)
         SidebarAction(Icons.Outlined.FolderOpen, "打开项目目录", onOpenProjectPicker)
         SidebarAction(Icons.Outlined.Archive, "已归档任务", onOpenArchivedTasks)
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            placeholder = { Text("搜索任务") },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            trailingIcon = {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(7.dp))
+                Box(Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            "搜索任务",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                    )
+                }
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                Icon(Icons.Outlined.Close, contentDescription = "清除搜索", modifier = Modifier.size(17.dp))
+                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "清除搜索", modifier = Modifier.size(15.dp))
                     }
                 }
-            },
-            singleLine = true,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "项目",
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            }
+        }
         LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-            if (displayedProjects.isEmpty()) {
+            if (filteredThreads.isEmpty()) {
                 item(key = "empty-projects") {
                     Text(
-            if (searchQuery.isBlank()) "未找到 Codex 会话" else "无匹配任务",
+                        if (searchQuery.isBlank()) "未找到 Codex 会话" else "无匹配任务",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            displayedProjects.forEach { project ->
-                item(key = "project-${project.id}") {
-                    val expanded = searchQuery.isNotBlank() || expandedProjects[project.id] == true
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                            .clickable { expandedProjects[project.id] = !expanded }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-            contentDescription = if (expanded) "折叠项目" else "展开项目",
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                project.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (expanded) Text(
-                                project.path.removePrefix("/Volumes/codexhub").trimStart('/').ifBlank { "codexhub" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            project.threads.size.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (pinnedThreads.isNotEmpty()) {
+                item(key = "pinned-header") { SidebarSectionLabel("置顶") }
+                items(pinnedThreads, key = { "pinned-${it.id}" }) { thread ->
+                    ThreadSidebarRow(
+                        thread = thread,
+                        selected = thread.id == state.selectedThreadId,
+                        onSelect = { onSelectThread(thread) },
+                        onRename = { onRenameThread(thread) },
+                        onArchive = { onArchiveThread(thread) },
+                        onSetPinned = { onSetThreadPinned(thread, it) },
+                    )
                 }
-                if (searchQuery.isNotBlank() || expandedProjects[project.id] == true) {
-                    item(key = "new-${project.id}") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                .clickable {
-                                    onSelectProject(project)
-                                    onNewThread()
-                                }
-                                .padding(start = 38.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                        Text("新任务", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    items(project.threads, key = { "thread-${it.id}" }) { thread ->
-                        ThreadSidebarRow(
-                            thread = thread,
-                            selected = thread.id == state.selectedThreadId,
-                            onSelect = { onSelectThread(thread) },
-                            onRename = { onRenameThread(thread) },
-                            onArchive = { onArchiveThread(thread) },
-                            onSetPinned = { onSetThreadPinned(thread, it) },
-                        )
-                    }
+            }
+            if (recentThreads.isNotEmpty()) {
+                item(key = "recent-header") { SidebarSectionLabel("最近") }
+                items(recentThreads, key = { "recent-${it.id}" }) { thread ->
+                    ThreadSidebarRow(
+                        thread = thread,
+                        selected = thread.id == state.selectedThreadId,
+                        onSelect = { onSelectThread(thread) },
+                        onRename = { onRenameThread(thread) },
+                        onArchive = { onArchiveThread(thread) },
+                        onSetPinned = { onSetThreadPinned(thread, it) },
+                    )
                 }
             }
         }
@@ -791,6 +761,16 @@ private fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit)
         Spacer(Modifier.width(10.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+private fun SidebarSectionLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
