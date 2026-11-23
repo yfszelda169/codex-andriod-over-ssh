@@ -57,6 +57,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            store.projectRoot.collect { root ->
+                if (!root.isNullOrBlank()) {
+                    _state.update { it.copy(projectRoot = root) }
+                }
+            }
+        }
+        viewModelScope.launch {
             store.connections.collect { connections ->
                 val sortedConnections = connections.sortedByDescending { it.lastUsedAt }
                 val connectionToRestore = if (!didRestoreLastConnection) {
@@ -89,6 +96,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showConnections(show: Boolean = true) = _state.update {
         it.copy(showConnections = show, showConnectionEditor = false, editingConnection = null)
+    }
+
+    fun openSettings() = _state.update {
+        it.copy(showSettings = true, showConnections = false, showConnectionEditor = false, editingConnection = null)
+    }
+
+    fun closeSettings() = _state.update {
+        it.copy(showSettings = false, showConnections = false, showConnectionEditor = false, editingConnection = null)
     }
 
     fun editConnection(connection: SavedConnection? = null) = _state.update {
@@ -132,6 +147,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     connectionStatus = ConnectionStatus.CONNECTING,
                     connectionMessage = "正在连接 ${connection.host}…",
                     showConnections = false,
+                    showSettings = false,
                     timeline = emptyList(),
                     olderHistoryCursor = null,
                     hasOlderHistory = false,
@@ -227,7 +243,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         plugins = emptyList(),
                         isComposerCatalogLoading = true,
                         composerCatalogError = null,
-                        selectedProjectPath = projects.firstOrNull()?.path,
+                        selectedProjectPath = null,
                     )
                 }
                 refreshComposerCatalog()
@@ -340,14 +356,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun newThread() {
         _state.update { state ->
-            val projectPath = state.selectedProjectPath ?: state.projects.firstOrNull()?.path
             if (state.remoteAccount?.canRunCodex != true) {
                 state.copy(notice = "请先登录远端 Codex")
-            } else if (projectPath.isNullOrBlank()) {
-                state.copy(notice = "远端没有可用于新会话的 Codex 项目")
             } else {
                 state.copy(
-                    selectedProjectPath = projectPath,
                     selectedThreadId = null,
                     threadGoal = null,
                     isGoalLoading = false,
@@ -561,14 +573,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val prompt = text.trim()
         if (prompt.isEmpty() && attachments.isEmpty()) return
         if (_state.value.activeConnection == null) return
-        val client = rpc ?: return
+        val client = rpc
+        if (client == null) {
+            val connection = _state.value.activeConnection ?: return
+            _state.update { it.copy(notice = "连接已断开，正在自动重连…") }
+            viewModelScope.launch {
+                connect(connection)
+                _state.update { it.copy(notice = "已重连，请重新发送消息") }
+            }
+            return
+        }
         val currentState = _state.value
         if (currentState.remoteAccount?.canRunCodex != true) {
             _state.update { it.copy(notice = "远端 Codex 尚未登录") }
             return
         }
         if (asGoal && prompt.isEmpty()) {
-            _state.update { it.copy(notice = "Goal 需要包含文字目标") }
+            _state.update { it.copy(notice = "目标需要包含文字内容") }
             return
         }
         if (asGoal && currentState.isTurnRunning) {
@@ -591,10 +612,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ?.cwd
             ?.takeIf { it.isNotBlank() }
             ?: currentState.selectedProjectPath?.takeIf { it.isNotBlank() }
-        if (cwd == null) {
-            _state.update { it.copy(notice = "请先选择一个远端项目") }
-            return
-        }
+            ?: currentState.projectRoot
         val mentions = resolveComposerMentions(prompt, cwd, selectedMentions, currentState)
         val steeringThreadId = currentState.selectedThreadId.takeIf { currentState.isTurnRunning }
         val steeringTurnId = currentState.activeTurnId.takeIf { currentState.isTurnRunning }
@@ -656,6 +674,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     started.id
                 }
+                if (_state.value.selectedThreadId == threadId &&
+                    _state.value.threads.none { it.id == threadId }
+                ) {
+                    val newThread = RemoteThread(
+                        id = threadId,
+                        title = prompt.take(80).ifBlank { "新会话" },
+                        cwd = cwd,
+                        updatedAt = System.currentTimeMillis() / 1000,
+                        isPinned = false,
+                        status = "active",
+                    )
+                    _state.update { state ->
+                        val threads = (listOf(newThread) + state.threads).distinctBy { it.id }
+                        state.copy(threads = threads, projects = groupThreadsByProject(threads))
+                    }
+                }
                 if (asGoal) {
                     val goal = client.setThreadGoal(
                         threadId = threadId,
@@ -701,7 +735,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (asGoal) {
                     _state.update {
-                        it.copy(notice = "Failed to set goal: ${friendlyGoalError(error)}")
+                        it.copy(notice = "设置目标失败：${friendlyGoalError(error)}")
                     }
                 } else {
                     showError(error)
@@ -1065,7 +1099,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setThreadGoal(objective: String) {
         val trimmedObjective = objective.trim()
         if (trimmedObjective.isEmpty()) {
-            _state.update { it.copy(goalError = "Goal 不能为空") }
+            _state.update { it.copy(goalError = "目标不能为空") }
             return
         }
         val client = rpc ?: return
@@ -1090,7 +1124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }.onFailure { error ->
-                updateGoalFailure(threadId, "Failed to set goal", error)
+                updateGoalFailure(threadId, "设置目标失败", error)
             }
         }
     }
@@ -1114,7 +1148,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { error ->
-                    updateGoalFailure(threadId, "Failed to update goal", error)
+                    updateGoalFailure(threadId, "更新目标失败", error)
                 }
         }
     }
@@ -1135,7 +1169,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { error ->
-                    updateGoalFailure(threadId, "Failed to clear goal", error)
+                    updateGoalFailure(threadId, "清除目标失败", error)
                 }
         }
     }
@@ -1155,7 +1189,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (error.isUnsupportedRpcMethod("account/rateLimits/read")) {
                             state.copy(rateLimits = null, isStatusLoading = false, statusError = null)
                         } else {
-                            state.copy(isStatusLoading = false, statusError = friendlyError(error))
+                            val message = generateSequence(error) { it.cause }
+                                .mapNotNull { it.message }
+                                .firstOrNull { it.isNotBlank() }
+                                .orEmpty()
+                            if (message.contains("authentication required", ignoreCase = true) ||
+                                message.contains("rate limits", ignoreCase = true) ||
+                                message.contains("not logged in", ignoreCase = true)
+                            ) {
+                                state.copy(
+                                    rateLimits = null,
+                                    isStatusLoading = false,
+                                    statusError = "当前模型通道无官方额度信息（使用自定义网关时属正常现象）。",
+                                )
+                            } else {
+                                state.copy(isStatusLoading = false, statusError = friendlyError(error))
+                            }
                         }
                     }
                 }
@@ -1320,6 +1369,185 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             remoteDirectoryError = null,
         )
     }
+
+    fun openProjectPicker() {
+        val client = rpc ?: return
+        val safeStart = _state.value.projectRoot
+        _state.update {
+            it.copy(
+                isProjectPickerOpen = true,
+                projectPickerPath = safeStart,
+                projectPickerEntries = emptyList(),
+                projectPickerError = null,
+            )
+        }
+        navigateProjectPicker(safeStart)
+    }
+
+    fun navigateProjectPicker(path: String) {
+        val client = rpc ?: return
+        if (!remotePathWithinRoot(_state.value.projectRoot, path)) {
+            _state.update { it.copy(projectPickerError = "只能在根目录内浏览") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(projectPickerPath = path, isProjectPickerLoading = true, projectPickerError = null)
+            }
+            runCatching { client.readRemoteDirectory(path) }
+                .onSuccess { entries ->
+                    _state.update { state ->
+                        if (state.projectPickerPath != path) return@update state
+                        state.copy(
+                            projectPickerEntries = entries.filter { it.isDirectory && !it.name.startsWith(".") }
+                                .sortedBy { it.name.lowercase() },
+                            isProjectPickerLoading = false,
+                            projectPickerError = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { state ->
+                        if (state.projectPickerPath != path) return@update state
+                        state.copy(
+                            projectPickerEntries = emptyList(),
+                            isProjectPickerLoading = false,
+                            projectPickerError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun chooseProjectDirectory(path: String) {
+        val root = _state.value.projectRoot
+        if (!remotePathWithinRoot(root, path)) {
+            _state.update { it.copy(notice = "只能在根目录内选择目录") }
+            return
+        }
+        _state.update { state ->
+            val existing = state.projects.firstOrNull { it.path == path }
+            val projects = if (existing != null) {
+                state.projects
+            } else {
+                val name = path.trimEnd('/').substringAfterLast('/').ifBlank { path }
+                state.projects + RemoteProject(
+                    id = path,
+                    name = name,
+                    path = path,
+                    threads = emptyList(),
+                    updatedAt = System.currentTimeMillis() / 1000,
+                )
+            }
+            state.copy(
+                isProjectPickerOpen = false,
+                projectPickerPath = null,
+                projectPickerEntries = emptyList(),
+                projectPickerError = null,
+                projects = projects,
+                selectedProjectPath = path,
+                selectedThreadId = null,
+                timeline = emptyList(),
+                threadGoal = null,
+                isGoalLoading = false,
+                goalError = null,
+                threadTokenUsage = null,
+                olderHistoryCursor = null,
+                hasOlderHistory = false,
+                isOlderHistoryLoading = false,
+                olderHistoryError = null,
+                consumedHistoryCursors = emptySet(),
+                showConnections = false,
+                notice = "已选择项目目录：" + path.removePrefix(root).trimStart('/').ifBlank { root },
+            )
+        }
+    }
+
+    fun closeProjectPicker() = _state.update {
+        it.copy(
+            isProjectPickerOpen = false,
+            projectPickerPath = null,
+            projectPickerEntries = emptyList(),
+            projectPickerError = null,
+            isProjectPickerLoading = false,
+        )
+    }
+
+    fun openRootPicker() {
+        val client = rpc ?: return
+        val start = _state.value.projectRoot.trimEnd('/').ifBlank { "/" }
+        _state.update {
+            it.copy(
+                isRootPickerOpen = true,
+                rootPickerPath = start,
+                rootPickerEntries = emptyList(),
+                rootPickerError = null,
+            )
+        }
+        navigateRootPicker(start)
+    }
+
+    fun navigateRootPicker(path: String) {
+        val client = rpc ?: return
+        if (!path.startsWith("/")) return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(rootPickerPath = path, isRootPickerLoading = true, rootPickerError = null)
+            }
+            runCatching { client.readRemoteDirectory(path) }
+                .onSuccess { entries ->
+                    _state.update { state ->
+                        if (state.rootPickerPath != path) return@update state
+                        state.copy(
+                            rootPickerEntries = entries.filter { it.isDirectory && !it.name.startsWith(".") }
+                                .sortedBy { it.name.lowercase() },
+                            isRootPickerLoading = false,
+                            rootPickerError = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { state ->
+                        if (state.rootPickerPath != path) return@update state
+                        state.copy(
+                            rootPickerEntries = emptyList(),
+                            isRootPickerLoading = false,
+                            rootPickerError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun chooseRootDirectory(path: String) {
+        val normalized = path.trim().trimEnd('/').ifBlank { "/" }
+        if (!normalized.startsWith("/")) return
+        _state.update { state ->
+            val keepProject = state.selectedProjectPath?.takeIf { remotePathWithinRoot(normalized, it) }
+            state.copy(
+                projectRoot = normalized,
+                isRootPickerOpen = false,
+                rootPickerPath = null,
+                rootPickerEntries = emptyList(),
+                rootPickerError = null,
+                isRootPickerLoading = false,
+                selectedProjectPath = keepProject,
+                notice = "根目录已设为 $normalized",
+            )
+        }
+        viewModelScope.launch { runCatching { store.saveProjectRoot(normalized) } }
+    }
+
+    fun closeRootPicker() = _state.update {
+        it.copy(
+            isRootPickerOpen = false,
+            rootPickerPath = null,
+            rootPickerEntries = emptyList(),
+            rootPickerError = null,
+            isRootPickerLoading = false,
+        )
+    }
+
     fun clearNotice() = _state.update { it.copy(notice = null) }
 
     private fun observeEvents(client: CodexRpcClient) {
@@ -1387,7 +1615,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 val marker = TimelineItem(
                                     id = "compaction-${UUID.randomUUID()}",
                                     kind = TimelineKind.COMPACTION,
-                                    title = "Context compacted",
+                                    title = "上下文已压缩",
                                 )
                                 state.copy(timeline = state.timeline + marker, notice = "任务上下文已压缩")
                             }
@@ -1566,14 +1794,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { threads ->
                     val projects = groupThreadsByProject(threads)
                     _state.update { state ->
+                        val mergedProjects = state.selectedProjectPath
+                            ?.takeIf { path -> projects.none { it.path == path } }
+                            ?.let { path ->
+                                val pending = state.projects.firstOrNull { it.path == path }
+                                if (pending != null) projects + pending else projects
+                            } ?: projects
                         val selectedPath = state.selectedProjectPath
-                            ?.takeIf { path -> projects.any { it.path == path } }
-                            ?: projects.firstOrNull()?.path
+                            ?.takeIf { path -> mergedProjects.any { it.path == path } }
                         val selectedThreadId = state.selectedThreadId
                             ?.takeIf { id -> threads.any { it.id == id } }
+                            ?: state.selectedThreadId?.takeIf { id ->
+                                state.isTurnRunning && state.timeline.any { it.id.startsWith("local-") }
+                            }
+                        val mergedThreads = if (selectedThreadId != null && threads.none { it.id == selectedThreadId }) {
+                            val pending = state.threads.firstOrNull { it.id == selectedThreadId }
+                            if (pending != null) (listOf(pending) + threads).distinctBy { it.id } else threads
+                        } else {
+                            threads
+                        }
                         state.copy(
-                            threads = threads,
-                            projects = projects,
+                            threads = mergedThreads,
+                            projects = groupThreadsByProject(mergedThreads).let { grouped ->
+                                val extra = mergedProjects.filter { p -> grouped.none { it.path == p.path } }
+                                grouped + extra
+                            },
                             selectedProjectPath = selectedPath,
                             selectedThreadId = selectedThreadId,
                             threadGoal = if (selectedThreadId == null) null else state.threadGoal,
@@ -1657,6 +1902,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             message.contains("auth", ignoreCase = true) -> "SSH 认证失败，请检查用户名和凭据。$message"
             message.contains("timed out", ignoreCase = true) -> "连接超时，请检查主机、端口、VPN 和防火墙。"
             message.contains("refused", ignoreCase = true) -> "SSH 连接被拒绝，请确认 sshd 正在监听。"
+            message.contains("connection abort", ignoreCase = true) ||
+                message.contains("connection reset", ignoreCase = true) ||
+                message.contains("broken pipe", ignoreCase = true) ||
+                message.contains("connection lost", ignoreCase = true) ->
+                "SSH 连接中断（手机休眠或网络切换会断开连接）。请返回主机列表重新连接。"
             else -> message
         }
     }
@@ -1678,6 +1928,14 @@ private data class ConnectionBootstrap(
 
 internal fun AppUiState.acceptsThreadEvent(threadId: String?): Boolean =
     selectedThreadId != null && selectedThreadId == threadId
+
+internal const val PROJECT_PICKER_ROOT = "/Volumes/codexhub"
+
+internal fun remotePathWithinRoot(root: String, path: String): Boolean {
+    val normalizedRoot = root.trimEnd('/')
+    val normalizedPath = path.trim().trimEnd('/')
+    return normalizedPath == normalizedRoot || normalizedPath.startsWith("$normalizedRoot/")
+}
 
 internal fun List<SavedConnection>.lastUsedConnectionOrNull(): SavedConnection? =
     maxByOrNull(SavedConnection::lastUsedAt)?.takeIf { it.lastUsedAt > 0 }
@@ -1744,8 +2002,7 @@ private fun String.isRemoteThreadActive(): Boolean =
     equals("active", ignoreCase = true) || equals("inProgress", ignoreCase = true)
 
 private fun connectionSummary(projects: Int, threads: Int, codexVersion: String): String = buildString {
-    append("已导入 $projects 个项目、$threads 个会话")
-    if (codexVersion.isNotBlank()) append(" · Codex $codexVersion")
+    if (codexVersion.isNotBlank()) append("Codex $codexVersion")
 }
 
 internal fun remoteChildPath(root: String, child: String): String {

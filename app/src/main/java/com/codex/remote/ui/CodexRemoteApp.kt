@@ -10,12 +10,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.codex.remote.AppViewModel
 import com.codex.remote.ui.screens.ConnectionsScreen
+import com.codex.remote.ui.screens.SettingsScreen
 import com.codex.remote.ui.screens.WorkspaceScreen
 
 @Composable
 fun CodexRemoteApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsState()
-    val showConnections = state.showConnections || state.activeConnection == null
+    val showConnections = state.showConnections || (state.activeConnection == null && !state.showSettings)
 
     if (state.isRestoringLastConnection) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -32,6 +33,16 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onSave = viewModel::saveConnection,
             onCloseEditor = viewModel::closeEditor,
             onDismissNotice = viewModel::clearNotice,
+        )
+    } else if (state.showSettings) {
+        SettingsScreen(
+            state = state,
+            onBack = viewModel::closeSettings,
+            onOpenConnections = { viewModel.showConnections(true) },
+            onOpenRootPicker = viewModel::openRootPicker,
+            onNavigateRootPicker = viewModel::navigateRootPicker,
+            onChooseRoot = viewModel::chooseRootDirectory,
+            onCloseRootPicker = viewModel::closeRootPicker,
         )
     } else {
         WorkspaceScreen(
@@ -70,6 +81,12 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onSetPermissionMode = viewModel::setPermissionMode,
             onLoadRemoteDirectory = viewModel::loadRemoteDirectory,
             onClearRemoteDirectory = viewModel::clearRemoteDirectory,
+            onOpenProjectPicker = viewModel::openProjectPicker,
+            onNavigateProjectPicker = viewModel::navigateProjectPicker,
+            onChooseProjectDirectory = viewModel::chooseProjectDirectory,
+            onCloseProjectPicker = viewModel::closeProjectPicker,
+            onSwitchConnection = viewModel::connect,
+            onOpenSettings = viewModel::openSettings,
             onStartLogin = viewModel::startRemoteLogin,
             onCancelLogin = viewModel::cancelRemoteLogin,
             onApproval = viewModel::respondToApproval,

@@ -795,8 +795,17 @@ class CodexRpcClient(
                 )
             }
             "warning", "guardianWarning", "deprecationNotice", "configWarning" -> {
-                val message = params.string("message") ?: params.obj("warning")?.string("message")
-                if (!message.isNullOrBlank()) _events.emit(AppServerEvent.Warning(message))
+                val message = params.string("message")
+                    ?: params.obj("warning")?.string("message")
+                    ?: params.string("summary")
+                if (!message.isNullOrBlank()) {
+                    val translated = if (message.contains("unrecognized configuration setting", ignoreCase = true)) {
+                        "远端 Codex 配置中有无法识别的设置项，已被忽略（不影响使用）。详情见远端 config.toml。"
+                    } else {
+                        message
+                    }
+                    _events.emit(AppServerEvent.Warning(translated))
+                }
             }
         }
     }

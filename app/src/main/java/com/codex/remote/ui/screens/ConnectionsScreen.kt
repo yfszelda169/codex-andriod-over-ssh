@@ -1,6 +1,12 @@
 package com.codex.remote.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -58,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -89,6 +97,7 @@ fun ConnectionsScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<SavedConnection?>(null) }
+    BackHandler(enabled = !state.showConnectionEditor, onBack = onBack)
     LaunchedEffect(state.notice) {
         state.notice?.let {
             snackbarHostState.showSnackbar(it)
@@ -96,12 +105,13 @@ fun ConnectionsScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Remote hosts") },
+                title = { Text("远程主机") },
                 navigationIcon = {
                     if (state.activeConnection != null) {
                         IconButton(onClick = onBack) {
@@ -129,7 +139,7 @@ fun ConnectionsScreen(
                     modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp).padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("SSH HOSTS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("SSH 主机", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     state.savedConnections.forEach { connection ->
                         ConnectionRow(
                             connection = connection,
@@ -168,6 +178,7 @@ fun ConnectionsScreen(
             onSave = onSave,
         )
     }
+    }
 
     pendingDelete?.let { connection ->
         AlertDialog(
@@ -202,10 +213,10 @@ private fun EmptyConnections(onAdd: () -> Unit) {
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text("Connect a remote host", style = MaterialTheme.typography.headlineSmall)
+        Text("连接远程主机", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Codex runs on the remote host. Projects and conversations are imported automatically after connection.",
+            "Codex 在远程主机上运行。连接后自动导入项目和会话。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -213,7 +224,7 @@ private fun EmptyConnections(onAdd: () -> Unit) {
         Button(onClick = onAdd) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Add SSH host")
+            Text("添加 SSH 主机")
         }
     }
 }
@@ -265,7 +276,7 @@ private fun ConnectionRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "All Codex projects and conversations",
+                    "全部 Codex 项目与会话",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -274,7 +285,7 @@ private fun ConnectionRow(
             if (isConnecting) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             } else {
-                TextButton(onClick = onConnect) { Text(if (isActive) "Reconnect" else "Connect") }
+                TextButton(onClick = onConnect) { Text(if (isActive) "重连" else "连接") }
             }
             IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "编辑") }
             IconButton(onClick = onDelete) { Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除") }
@@ -289,6 +300,7 @@ private fun ConnectionEditor(
     onDismiss: () -> Unit,
     onSave: (ConnectionDraft, Boolean) -> Unit,
 ) {
+    BackHandler(enabled = !busy, onBack = onDismiss)
     var draft by remember(original?.id) { mutableStateOf(original.toDraft()) }
     var attemptedSave by remember(original?.id) { mutableStateOf(false) }
     val validationIssues = draft.validationIssues(original)
@@ -297,70 +309,74 @@ private fun ConnectionEditor(
         attemptedSave = true
         if (validationIssues.isEmpty()) onSave(draft, connectAfterSave)
     }
-    Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    Surface(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        color = MaterialTheme.colorScheme.background,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize().imePadding(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Column {
+            Column(Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(start = 8.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss, enabled = !busy) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "关闭")
                     }
                     Text(
-                        if (original == null) "Add SSH host" else "Edit SSH host",
+                        if (original == null) "添加 SSH 主机" else "编辑 SSH 主机",
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f),
                     )
                     if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
                 HorizontalDivider()
-                Column(
-                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 720.dp)
-                        .align(Alignment.CenterHorizontally).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    SectionLabel("CONNECTION")
+                val formScroll = rememberScrollState()
+                var formViewportPx by remember { mutableStateOf(0) }
+                val scope = rememberCoroutineScope()
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(formScroll)
+                            .onSizeChanged { formViewportPx = it.height }
+                            .widthIn(max = 720.dp)
+                            .align(Alignment.TopCenter)
+                            .padding(start = 20.dp, top = 20.dp, end = 26.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                    SectionLabel("连接")
                     OutlinedTextField(
                         value = draft.name,
                         onValueChange = { draft = draft.copy(name = it) },
-                        label = { Text("Display name") },
+                        label = { Text("显示名称") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         isError = attemptedSave && ConnectionDraftIssue.CONNECTION_NAME in validationIssues,
                         supportingText = if (attemptedSave && ConnectionDraftIssue.CONNECTION_NAME in validationIssues) {
-                            { Text("Required") }
+                            { Text("必填") }
                         } else null,
                     )
                     Text(
-                        "Projects and conversations are discovered from the remote Codex history.",
+                        "项目和会话将从远程 Codex 历史中自动发现。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    SectionLabel("SSH HOST")
+                    SectionLabel("SSH 主机")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = draft.host,
                             onValueChange = { draft = draft.copy(host = it) },
-                            label = { Text("Host") },
+                            label = { Text("主机地址") },
                             placeholder = { Text("devbox.example.com") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             isError = attemptedSave && ConnectionDraftIssue.HOST in validationIssues,
                             supportingText = if (attemptedSave && ConnectionDraftIssue.HOST in validationIssues) {
-                                { Text("Required") }
+                                { Text("必填") }
                             } else null,
                         )
                         OutlinedTextField(
                             value = draft.port,
                             onValueChange = { draft = draft.copy(port = it.filter(Char::isDigit)) },
-                            label = { Text("Port") },
+                            label = { Text("端口") },
                             singleLine = true,
                             modifier = Modifier.width(104.dp),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -373,26 +389,26 @@ private fun ConnectionEditor(
                     OutlinedTextField(
                         value = draft.username,
                         onValueChange = { draft = draft.copy(username = it) },
-                        label = { Text("Username") },
+                        label = { Text("用户名") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         isError = attemptedSave && ConnectionDraftIssue.USERNAME in validationIssues,
                         supportingText = if (attemptedSave && ConnectionDraftIssue.USERNAME in validationIssues) {
-                            { Text("Required") }
+                            { Text("必填") }
                         } else null,
                     )
-                    SectionLabel("AUTHENTICATION")
+                    SectionLabel("认证方式")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = draft.authType == AuthType.PASSWORD,
                             onClick = { draft = draft.copy(authType = AuthType.PASSWORD) },
-                            label = { Text("Password") },
+                            label = { Text("密码") },
                             leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                         FilterChip(
                             selected = draft.authType == AuthType.PRIVATE_KEY,
                             onClick = { draft = draft.copy(authType = AuthType.PRIVATE_KEY) },
-                            label = { Text("Private key") },
+                            label = { Text("私钥") },
                             leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                     }
@@ -400,39 +416,39 @@ private fun ConnectionEditor(
                         OutlinedTextField(
                             value = draft.password,
                             onValueChange = { draft = draft.copy(password = it) },
-                            label = { Text(if (original == null) "Password" else "Password (leave blank to keep)") },
+                            label = { Text(if (original == null) "密码" else "密码（留空保持不变）") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             isError = attemptedSave && ConnectionDraftIssue.PASSWORD in validationIssues,
                             supportingText = if (attemptedSave && ConnectionDraftIssue.PASSWORD in validationIssues) {
-                                { Text("Required") }
+                                { Text("必填") }
                             } else null,
                         )
                     } else {
                         OutlinedTextField(
                             value = draft.privateKey,
                             onValueChange = { draft = draft.copy(privateKey = it) },
-                            label = { Text(if (original == null) "OpenSSH / PEM private key" else "Private key (leave blank to keep)") },
+                            label = { Text(if (original == null) "OpenSSH / PEM 私钥" else "私钥（留空保持不变）") },
                             minLines = 5,
                             maxLines = 9,
                             modifier = Modifier.fillMaxWidth(),
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             isError = attemptedSave && ConnectionDraftIssue.PRIVATE_KEY in validationIssues,
                             supportingText = if (attemptedSave && ConnectionDraftIssue.PRIVATE_KEY in validationIssues) {
-                                { Text("Required") }
+                                { Text("必填") }
                             } else null,
                         )
                         OutlinedTextField(
                             value = draft.passphrase,
                             onValueChange = { draft = draft.copy(passphrase = it) },
-                            label = { Text("Key passphrase (optional)") },
+                            label = { Text("私钥口令（可选）") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    SectionLabel("REMOTE PLATFORM")
+                    SectionLabel("远程平台")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RemotePlatform.entries.forEach { platform ->
                             FilterChip(
@@ -443,22 +459,48 @@ private fun ConnectionEditor(
                         }
                     }
                     if (draft.hostKeyFingerprint.isNotBlank()) {
-                        SectionLabel("HOST KEY")
+                        SectionLabel("主机密钥")
                         OutlinedTextField(
                             value = draft.hostKeyFingerprint,
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Pinned fingerprint") },
+                            label = { Text("已固定的指纹") },
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth(),
                             trailingIcon = {
                                 TextButton(onClick = {
                                     draft = draft.copy(hostKeyFingerprint = "", clearHostKeyFingerprint = true)
-                                }) { Text("Clear") }
+                                }) { Text("清除") }
                             },
                         )
                     }
                     Spacer(Modifier.height(10.dp))
+                    }
+                    if (formScroll.canScrollForward) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                                .size(44.dp)
+                                .clickable {
+                                    scope.launch {
+                                        formScroll.animateScrollTo(
+                                            (formScroll.value + formViewportPx * 0.8f).toInt()
+                                                .coerceAtMost(formScroll.maxValue),
+                                        )
+                                    }
+                                },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shadowElevation = 6.dp,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "向下滚动",
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                    }
                 }
                 HorizontalDivider()
                 if (attemptedSave && validationIssue != null) {
@@ -469,29 +511,31 @@ private fun ConnectionEditor(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { submit(false) }, enabled = !busy) { Text("Save") }
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { submit(true) }, enabled = !busy) { Text("Save & connect") }
+                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.height(52.dp)) { Text("取消") }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(onClick = { submit(false) }, enabled = !busy, modifier = Modifier.height(52.dp)) { Text("保存") }
+                        Button(onClick = { submit(true) }, enabled = !busy, modifier = Modifier.height(52.dp)) { Text("保存并连接") }
+                    }
                 }
-            }
-        }
     }
+}
 }
 
 private val ConnectionDraftIssue.message: String
     get() = when (this) {
-        ConnectionDraftIssue.CONNECTION_NAME -> "Display name is required."
-        ConnectionDraftIssue.HOST -> "SSH host is required."
-        ConnectionDraftIssue.PORT -> "Port must be between 1 and 65535."
-        ConnectionDraftIssue.USERNAME -> "Username is required."
-        ConnectionDraftIssue.PASSWORD -> "Password is required."
-        ConnectionDraftIssue.PRIVATE_KEY -> "Paste an OpenSSH or PEM private key."
+        ConnectionDraftIssue.CONNECTION_NAME -> "请填写显示名称。"
+        ConnectionDraftIssue.HOST -> "请填写 SSH 主机地址。"
+        ConnectionDraftIssue.PORT -> "端口必须在 1 到 65535 之间。"
+        ConnectionDraftIssue.USERNAME -> "请填写用户名。"
+        ConnectionDraftIssue.PASSWORD -> "请填写密码。"
+        ConnectionDraftIssue.PRIVATE_KEY -> "请粘贴 OpenSSH 或 PEM 私钥。"
     }
 
 @Composable
@@ -512,7 +556,7 @@ private fun SavedConnection?.toDraft(): ConnectionDraft = if (this == null) Conn
 
 private val RemotePlatform.displayName: String
     get() = when (this) {
-        RemotePlatform.AUTO -> "Auto"
+        RemotePlatform.AUTO -> "自动"
         RemotePlatform.POSIX -> "Linux / macOS"
         RemotePlatform.WINDOWS -> "Windows"
     }

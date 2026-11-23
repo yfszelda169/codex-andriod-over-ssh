@@ -24,6 +24,7 @@ class ConnectionStore(
     private val cipher: SecretCipher = SecretCipher(),
 ) {
     private val key = stringPreferencesKey("connections_v1")
+    private val projectRootKey = stringPreferencesKey("project_root")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val serializer = ListSerializer(SavedConnection.serializer())
 
@@ -37,6 +38,17 @@ class ConnectionStore(
                 runCatching { json.decodeFromString(serializer, encoded) }.getOrDefault(emptyList())
             } ?: emptyList()
         }
+
+    val projectRoot: Flow<String?> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences -> preferences[projectRootKey] }
+
+    suspend fun saveProjectRoot(path: String) {
+        context.connectionDataStore.edit { preferences -> preferences[projectRootKey] = path }
+    }
 
     suspend fun save(draft: ConnectionDraft, original: SavedConnection? = null): SavedConnection {
         val port = draft.port.toIntOrNull()?.takeIf { it in 1..65535 }

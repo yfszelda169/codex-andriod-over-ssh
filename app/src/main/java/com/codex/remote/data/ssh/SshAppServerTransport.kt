@@ -97,6 +97,7 @@ class SshAppServerTransportFactory(private val context: Context) {
         var changedFingerprint: String? = null
         ssh.connectTimeout = 15_000
         ssh.timeout = 30_000
+        ssh.connection.keepAlive.keepAliveInterval = 15
         ssh.addHostKeyVerifier(object : HostKeyVerifier {
             override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
                 val actual = sha256Fingerprint(key)

@@ -157,7 +157,7 @@ private fun remoteProjectIdentity(path: String): String {
 }
 
 private fun remoteProjectName(path: String): String {
-    if (path.isEmpty()) return "Unknown workspace"
+    if (path.isEmpty()) return "未知工作区"
     if (path == "/" || (path.length == 3 && path[1] == ':')) return path
     val separator = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\'))
     return path.substring(separator + 1).ifBlank { path }
@@ -396,6 +396,11 @@ data class AppUiState(
     val remoteDirectoryEntries: List<RemotePathEntry> = emptyList(),
     val isRemoteDirectoryLoading: Boolean = false,
     val remoteDirectoryError: String? = null,
+    val isProjectPickerOpen: Boolean = false,
+    val projectPickerPath: String? = null,
+    val projectPickerEntries: List<RemotePathEntry> = emptyList(),
+    val isProjectPickerLoading: Boolean = false,
+    val projectPickerError: String? = null,
     val isComposerCatalogLoading: Boolean = false,
     val composerCatalogError: String? = null,
     val selectedProjectPath: String? = null,
@@ -440,6 +445,13 @@ data class AppUiState(
     val pendingHostKeyFingerprint: String? = null,
     val isRestoringLastConnection: Boolean = true,
     val showConnections: Boolean = false,
+    val showSettings: Boolean = false,
+    val projectRoot: String = "/Volumes/codexhub",
+    val isRootPickerOpen: Boolean = false,
+    val rootPickerPath: String? = null,
+    val rootPickerEntries: List<RemotePathEntry> = emptyList(),
+    val isRootPickerLoading: Boolean = false,
+    val rootPickerError: String? = null,
     val showConnectionEditor: Boolean = false,
     val editingConnection: SavedConnection? = null,
     val isBusy: Boolean = false,
