@@ -1,6 +1,6 @@
 # Codex Android over SSH
 
-**Codex Remote for Android** — an Android client for Codex hosts reached over SSH.
+**codex-andriod-over-ssh** — an Android client for Codex Desktop reached over SSH.
 
 [中文](README.md) | **English**
 
@@ -13,7 +13,7 @@
 
 ## Overview
 
-An Android client for Codex hosts reached over SSH. A saved connection represents one host; after connecting, the app imports every resumable remote Codex conversation and groups projects from each thread's working directory.
+An Android client for Codex Desktop reached over SSH. A saved connection represents one host; after connecting, the app imports every resumable remote Codex conversation and groups projects from each thread's working directory.
 
 The app does not run a local agent: it starts `codex app-server` remotely and speaks its JSONL protocol over SSH. Agent execution, repository access, authentication, tools, and approvals remain owned by the remote Codex installation.
 
@@ -38,7 +38,7 @@ Implementation notes and the audited Codex source boundary are documented in [`d
 
 No project path is configured on Android. Existing projects and conversations come from the remote Codex history returned by `thread/list`.
 
-Opening a conversation resumes its live app-server subscription while loading only the latest five full turns; older turns are fetched as the chat is scrolled to the top, with a legacy full-history fallback for older Codex hosts.
+Opening a conversation resumes its live app-server subscription while loading only the latest five full turns; older turns are fetched as the chat is scrolled to the top, with a legacy full-history fallback for older Codex Desktop versions.
 
 The model and reasoning pickers are also remote data. They are loaded from `model/list`, so the choices follow the Codex version and account configured on that SSH host rather than a hard-coded Android catalog.
 

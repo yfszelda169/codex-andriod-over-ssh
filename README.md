@@ -1,6 +1,6 @@
 # Codex Android over SSH
 
-**Codex Remote for Android** — 通过 SSH 连接远程 Codex 主机的 Android 客户端。
+**codex-andriod-over-ssh** — 通过 SSH 连接远程 Codex Desktop 的 Android 客户端。
 
 **中文** | [English](README.en.md)
 
@@ -13,7 +13,7 @@
 
 ## 简介
 
-这是一个通过 SSH 连接远程 Codex 主机的 Android 客户端。每个保存的连接对应一台主机；连接后，应用会导入该主机上所有可恢复的 Codex 会话，并按每个会话的工作目录对项目进行分组。
+这是一个通过 SSH 连接远程 Codex Desktop 的 Android 客户端。每个保存的连接对应一台主机；连接后，应用会导入该主机上所有可恢复的 Codex 会话，并按每个会话的工作目录对项目进行分组。
 
 应用本身不运行本地 Agent：它通过 SSH 在远端启动 `codex app-server`，并使用 JSONL 协议通信。Agent 执行、仓库访问、认证、工具和审批都由远端 Codex 安装负责。
 
@@ -38,7 +38,7 @@
 
 Android 端不配置项目路径。已存在的项目和会话来自远端 Codex 历史，通过 `thread/list` 返回。
 
-打开会话时，应用会恢复实时的 app-server 订阅，只加载最近五个完整 turn；向上滚动时会继续拉取更早的 turn，并为旧版 Codex 主机保留完整的回退读取方式。
+打开会话时，应用会恢复实时的 app-server 订阅，只加载最近五个完整 turn；向上滚动时会继续拉取更早的 turn，并为旧版 Codex Desktop 保留完整的回退读取方式。
 
 模型和推理选择器同样来自远端数据，通过 `model/list` 加载。因此可选模型会跟随远端 Codex 版本和账号配置，而不是写死在 Android 端。
 
