@@ -40,8 +40,9 @@ Task pins are stored on the remote Codex thread rather than only on Android.
 ## Install
 
 Download the signed APK from the latest
-[GitHub release](https://github.com/liuaho6-commits/codex-remote-android/releases/latest).
-Android may ask you to allow installation from your browser or file manager.
+[GitHub release](https://github.com/liuhao-labs/codex-remote-android/releases/latest)
+of the original project, or build this fork from source. Android may ask you to
+allow installation from your browser or file manager.
 
 The project is an unofficial community client. It is not affiliated with or
 endorsed by OpenAI. Codex and OpenAI are trademarks of their respective owner.
@@ -74,6 +75,23 @@ CODEX_REMOTE_KEY_PASSWORD
 Signing material must remain outside the repository. APKs, keystores, local SDK
 configuration, build caches, and QA captures are excluded by `.gitignore`.
 
+## 致谢
+
+本项目基于 Hao Liu 的
+[codex-remote-android](https://github.com/liuhao-labs/codex-remote-android)
+修改而来，感谢原作者的设计与实现。
+
+同时感谢 [OpenAI Codex](https://github.com/openai/codex) 项目提供的
+app-server 协议与开源实现。
+
+- 原项目：Copyright 2026 Hao Liu，Apache License 2.0
+- OpenAI Codex：Copyright 2025 OpenAI，Apache License 2.0
+- 本分支修改：Copyright 2026 yfszelda169
+
+本项目是非官方社区客户端，与 OpenAI 无隶属或背书关系。Codex 和 OpenAI
+是其各自权利人的商标。
+
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for
+copyright and attribution notices.

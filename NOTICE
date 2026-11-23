@@ -1,0 +1,15 @@
+Codex Remote for Android
+Copyright 2026 Hao Liu
+Modifications Copyright 2026 yfszelda169
+
+This product includes material derived from OpenAI Codex
+(https://github.com/openai/codex), Copyright 2025 OpenAI, licensed under the
+Apache License, Version 2.0.
+
+The relevant portion of the upstream OpenAI Codex NOTICE is reproduced below:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+The upstream NOTICE also contains a Ratatui attribution for Rust TUI code.
+This Android client does not include that Rust TUI code.
