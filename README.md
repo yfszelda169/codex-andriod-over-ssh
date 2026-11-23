@@ -1,7 +1,12 @@
-# Codex Remote for Android
+# Codex Android over SSH
 
-[![Android CI](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml/badge.svg)](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml)
+**Codex Remote for Android** — 通过 SSH 连接远程 Codex 主机的 Android 客户端。
+
+[![Android CI](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml/badge.svg)](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+> 本仓库：[yfszelda169/codex-andriod-over-ssh](https://github.com/yfszelda169/codex-andriod-over-ssh)  
+> 基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改。
 
 An Android client for Codex hosts reached over SSH. A saved connection represents
 one host; after connecting, the app imports every resumable remote Codex
@@ -13,6 +18,14 @@ Implementation notes and the audited Codex source boundary are documented in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 The current Desktop parity matrix and known gaps are tracked in
 [`docs/FEATURE_PARITY.md`](docs/FEATURE_PARITY.md).
+
+## 本分支特性
+
+- 中文界面与中文错误提示
+- 设置页：齿轮进入设置，可管理远程主机
+- 时间线中的命令、思考、工具调用、代码审查等过程块默认折叠
+- 远程项目目录选择器
+- SSH keep-alive，改善弱网或切网时的连接稳定性
 
 ## Remote host requirements
 
@@ -39,13 +52,21 @@ Task pins are stored on the remote Codex thread rather than only on Android.
 
 ## Install
 
-Download the signed APK from the latest
-[GitHub release](https://github.com/liuhao-labs/codex-remote-android/releases/latest)
-of the original project, or build this fork from source. Android may ask you to
-allow installation from your browser or file manager.
+本仓库目前以源码为主，尚未发布 APK。请使用 Android Studio，或运行
+`./gradlew assembleDebug` 自行构建。
+
+原项目的 APK 可在
+[Hao Liu 的 release](https://github.com/liuhao-labs/codex-remote-android/releases/latest)
+下载。安装时 Android 可能要求允许浏览器或文件管理器安装应用。
 
 The project is an unofficial community client. It is not affiliated with or
 endorsed by OpenAI. Codex and OpenAI are trademarks of their respective owner.
+
+## 源码
+
+```bash
+git clone https://github.com/yfszelda169/codex-andriod-over-ssh.git
+```
 
 ## Build
 
