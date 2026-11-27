@@ -1,18 +1,27 @@
 package com.codex.remote.ui.screens
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.text.method.LinkMovementMethod
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.TypedValue
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -54,9 +63,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Check
@@ -64,13 +73,16 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
@@ -78,7 +90,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
@@ -89,7 +100,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Unarchive
@@ -119,6 +130,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,19 +139,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -152,43 +169,73 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.codex.remote.domain.AppUiState
+import com.codex.remote.remotePathWithinRoot
 import com.codex.remote.domain.ApprovalKind
 import com.codex.remote.domain.ConnectionStatus
+import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.ComposerMention
 import com.codex.remote.domain.ComposerMentionKind
 import com.codex.remote.domain.ComposerImageAttachment
 import com.codex.remote.domain.ComposerTriggerKind
 import com.codex.remote.domain.FileChangeSummary
 import com.codex.remote.domain.PermissionMode
+import com.codex.remote.domain.RemoteAsset
+import com.codex.remote.domain.RemoteAssetState
+import com.codex.remote.domain.RemoteFileReference
+import com.codex.remote.domain.RemoteImageReference
+import com.codex.remote.domain.RemotePlatform
 import com.codex.remote.domain.RemoteProject
 import com.codex.remote.domain.RemoteDeviceLogin
 import com.codex.remote.domain.RemoteThreadTokenUsage
 import com.codex.remote.domain.RemoteThread
 import com.codex.remote.domain.ReviewTargetKind
+import com.codex.remote.domain.SavedConnection
 import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.domain.ThreadGoal
 import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.composerToken
 import com.codex.remote.domain.findComposerTrigger
+import com.codex.remote.domain.isDataSaverActive
+import com.codex.remote.domain.remoteFileReferences
+import com.codex.remote.domain.remoteHomePath
+import com.codex.remote.domain.remoteImageReferences
 import com.codex.remote.domain.replaceComposerTrigger
+import com.codex.remote.domain.rewriteRemoteImageSources
 import com.codex.remote.ui.theme.CodexGreen
 import com.codex.remote.ui.theme.DiffGreen
 import com.codex.remote.ui.theme.DiffRed
+import com.codex.remote.ui.theme.LocalConversationFontScale
 import com.codex.remote.ui.theme.MonoText
+import com.codex.remote.ui.theme.ProvideFontScale
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.latex.JLatexMathPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
+import io.noties.markwon.image.glide.GlideImagesPlugin
 import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
+
+private data class RemoteAssetUiContext(
+    val basePath: String = "",
+    val homePath: String? = null,
+    val platform: RemotePlatform = RemotePlatform.AUTO,
+    val assets: Map<String, RemoteAssetState> = emptyMap(),
+    val autoFetchImages: Boolean = true,
+    val onFetch: (String, Boolean) -> Unit = { _, _ -> },
+    val onOpenFile: (RemoteFileReference) -> Unit = {},
+)
+
+private val LocalRemoteAssetUiContext = staticCompositionLocalOf { RemoteAssetUiContext() }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,7 +243,6 @@ fun WorkspaceScreen(
     state: AppUiState,
     onOpenConnections: () -> Unit,
     onNewThread: () -> Unit,
-    onSelectProject: (RemoteProject) -> Unit,
     onSelectThread: (RemoteThread) -> Unit,
     onLoadOlderHistory: () -> Unit,
     onRenameThread: (RemoteThread, String) -> Unit,
@@ -228,12 +274,22 @@ fun WorkspaceScreen(
     onSetPermissionMode: (PermissionMode) -> Unit,
     onLoadRemoteDirectory: (String) -> Unit,
     onClearRemoteDirectory: () -> Unit,
+    onOpenProjectPicker: () -> Unit,
+    onNavigateProjectPicker: (String) -> Unit,
+    onChooseProjectDirectory: (String) -> Unit,
+    onCreateProjectFolder: (String) -> Unit,
+    onClearProjectFolderCreateError: () -> Unit,
+    onLeaveProject: () -> Unit,
+    onCloseProjectPicker: () -> Unit,
+    onSwitchConnection: (SavedConnection) -> Unit,
     onStartLogin: () -> Unit,
     onCancelLogin: () -> Unit,
+    onOpenSettings: () -> Unit,
     onApproval: (String, Map<String, List<String>>) -> Unit,
     onTrustHostKey: () -> Unit,
     onRejectHostKey: () -> Unit,
     onDismissNotice: () -> Unit,
+    onFetchRemoteAsset: (String, Boolean) -> Unit,
 ) {
     val drawerState = androidx.compose.material3.rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -251,25 +307,34 @@ fun WorkspaceScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val focusManager = LocalFocusManager.current
+    BoxWithConstraints(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            detectTapGestures(onTap = { focusManager.clearFocus() })
+        },
+    ) {
         val wide = maxWidth >= 840.dp
         if (wide) {
             Row(Modifier.fillMaxSize()) {
-                WorkspaceSidebar(
-                    state = state,
-                    modifier = Modifier.width(286.dp).fillMaxHeight(),
-                    onNewThread = onNewThread,
-                    onSelectProject = onSelectProject,
-                    onSelectThread = onSelectThread,
-                    onRenameThread = { renameTarget = it },
-                    onArchiveThread = { archiveTarget = it },
-                    onSetThreadPinned = onSetThreadPinned,
-                    onOpenArchivedTasks = {
-                        showArchivedTasks = true
-                        onLoadArchivedThreads()
-                    },
-                    onOpenConnections = onOpenConnections,
-                )
+                ProvideFontScale(
+                    state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
+                ) {
+                    WorkspaceSidebar(
+                        state = state,
+                        modifier = Modifier.width(286.dp).fillMaxHeight(),
+                        onNewThread = onNewThread,
+                        onOpenProjectPicker = onOpenProjectPicker,
+                        onSelectThread = onSelectThread,
+                        onRenameThread = { renameTarget = it },
+                        onArchiveThread = { archiveTarget = it },
+                        onSetThreadPinned = onSetThreadPinned,
+                        onOpenArchivedTasks = {
+                            showArchivedTasks = true
+                            onLoadArchivedThreads()
+                        },
+                        onOpenSettings = onOpenSettings,
+                    )
+                }
                 HorizontalDivider(Modifier.fillMaxHeight().width(1.dp))
                 WorkspaceContent(
                     state = state,
@@ -301,9 +366,12 @@ fun WorkspaceScreen(
                     onSetPermissionMode = onSetPermissionMode,
                     onLoadRemoteDirectory = onLoadRemoteDirectory,
                     onClearRemoteDirectory = onClearRemoteDirectory,
+                    onOpenProjectPicker = onOpenProjectPicker,
+                    onSwitchConnection = onSwitchConnection,
                     onStartLogin = onStartLogin,
                     onOpenConnections = onOpenConnections,
                     onDismissNotice = onDismissNotice,
+                    onFetchRemoteAsset = onFetchRemoteAsset,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -315,34 +383,38 @@ fun WorkspaceScreen(
                         modifier = Modifier.width(304.dp),
                         drawerContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
-                        WorkspaceSidebar(
-                            state = state,
-                            modifier = Modifier.fillMaxSize(),
-                            onNewThread = {
-                                onNewThread()
-                                scope.launch { drawerState.close() }
-                            },
-                            onSelectProject = {
-                                onSelectProject(it)
-                                scope.launch { drawerState.close() }
-                            },
-                            onSelectThread = {
-                                onSelectThread(it)
-                                scope.launch { drawerState.close() }
-                            },
-                            onRenameThread = { renameTarget = it },
-                            onArchiveThread = { archiveTarget = it },
-                            onSetThreadPinned = onSetThreadPinned,
-                            onOpenArchivedTasks = {
-                                showArchivedTasks = true
-                                onLoadArchivedThreads()
-                                scope.launch { drawerState.close() }
-                            },
-                            onOpenConnections = {
-                                scope.launch { drawerState.close() }
-                                onOpenConnections()
-                            },
-                        )
+                        ProvideFontScale(
+                            state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
+                        ) {
+                            WorkspaceSidebar(
+                                state = state,
+                                modifier = Modifier.fillMaxSize(),
+                                onNewThread = {
+                                    onNewThread()
+                                    scope.launch { drawerState.close() }
+                                },
+                                onOpenProjectPicker = {
+                                    onOpenProjectPicker()
+                                    scope.launch { drawerState.close() }
+                                },
+                                onSelectThread = {
+                                    onSelectThread(it)
+                                    scope.launch { drawerState.close() }
+                                },
+                                onRenameThread = { renameTarget = it },
+                                onArchiveThread = { archiveTarget = it },
+                                onSetThreadPinned = onSetThreadPinned,
+                                onOpenArchivedTasks = {
+                                    showArchivedTasks = true
+                                    onLoadArchivedThreads()
+                                    scope.launch { drawerState.close() }
+                                },
+                                onOpenSettings = {
+                                    scope.launch { drawerState.close() }
+                                    onOpenSettings()
+                                },
+                            )
+                        }
                     }
                 },
             ) {
@@ -376,9 +448,12 @@ fun WorkspaceScreen(
                     onSetPermissionMode = onSetPermissionMode,
                     onLoadRemoteDirectory = onLoadRemoteDirectory,
                     onClearRemoteDirectory = onClearRemoteDirectory,
+                    onOpenProjectPicker = onOpenProjectPicker,
+                    onSwitchConnection = onSwitchConnection,
                     onStartLogin = onStartLogin,
                     onOpenConnections = onOpenConnections,
                     onDismissNotice = onDismissNotice,
+                    onFetchRemoteAsset = onFetchRemoteAsset,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -389,6 +464,17 @@ fun WorkspaceScreen(
         ApprovalDialog(
             approval = approval,
             onDecision = onApproval,
+        )
+    }
+    if (state.isProjectPickerOpen) {
+        ProjectPickerDialog(
+            state = state,
+            onNavigate = onNavigateProjectPicker,
+            onChoose = onChooseProjectDirectory,
+            onCreateFolder = onCreateProjectFolder,
+            onClearCreateError = onClearProjectFolderCreateError,
+            onLeaveProject = onLeaveProject,
+            onDismiss = onCloseProjectPicker,
         )
     }
     state.pendingHostKeyFingerprint?.let { fingerprint ->
@@ -427,13 +513,17 @@ fun WorkspaceScreen(
         )
     }
     if (showArchivedTasks) {
-        ArchivedTasksDialog(
-            state = state,
-            onDismiss = { showArchivedTasks = false },
-            onRefresh = onLoadArchivedThreads,
-            onUnarchive = onUnarchiveThread,
-            onDelete = { deleteArchivedTarget = it },
-        )
+        ProvideFontScale(
+            state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
+        ) {
+            ArchivedTasksDialog(
+                state = state,
+                onDismiss = { showArchivedTasks = false },
+                onRefresh = onLoadArchivedThreads,
+                onUnarchive = onUnarchiveThread,
+                onDelete = { deleteArchivedTarget = it },
+            )
+        }
     }
     deleteArchivedTarget?.let { thread ->
         DeleteArchivedThreadDialog(
@@ -452,30 +542,23 @@ private fun WorkspaceSidebar(
     state: AppUiState,
     modifier: Modifier,
     onNewThread: () -> Unit,
-    onSelectProject: (RemoteProject) -> Unit,
+    onOpenProjectPicker: () -> Unit,
     onSelectThread: (RemoteThread) -> Unit,
     onRenameThread: (RemoteThread) -> Unit,
     onArchiveThread: (RemoteThread) -> Unit,
     onSetThreadPinned: (RemoteThread, Boolean) -> Unit,
     onOpenArchivedTasks: () -> Unit,
-    onOpenConnections: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    val expandedProjects = remember(state.activeConnection?.id) { mutableStateMapOf<String, Boolean>() }
     var searchQuery by remember(state.activeConnection?.id) { mutableStateOf("") }
-    val displayedProjects = remember(state.projects, searchQuery) {
+    val filteredThreads = remember(state.threads, searchQuery) {
         val query = searchQuery.trim()
-        if (query.isEmpty()) {
-            state.projects
-        } else {
-            state.projects.mapNotNull { project ->
-                val projectMatches = project.name.contains(query, true) || project.path.contains(query, true)
-                val matchingThreads = if (projectMatches) project.threads else project.threads.filter {
-                    it.title.contains(query, true) || it.cwd.contains(query, true)
-                }
-                project.copy(threads = matchingThreads).takeIf { matchingThreads.isNotEmpty() || projectMatches }
-            }
-        }
+        val sorted = state.threads.sortedByDescending { it.updatedAt }
+        if (query.isEmpty()) sorted
+        else sorted.filter { it.title.contains(query, true) || it.cwd.contains(query, true) }
     }
+    val pinnedThreads = filteredThreads.filter { it.id in state.pinnedThreadIds }
+    val recentThreads = filteredThreads.filterNot { it.id in state.pinnedThreadIds }
     Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant).statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -485,118 +568,64 @@ private fun WorkspaceSidebar(
             Spacer(Modifier.width(9.dp))
             Text("Codex", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         }
-        SidebarAction(Icons.Outlined.Add, "New task", onNewThread)
-        SidebarAction(Icons.Outlined.Archive, "Archived tasks", onOpenArchivedTasks)
-        OutlinedTextField(
+        SidebarAction(Icons.Outlined.Add, "新任务", onNewThread)
+        SidebarAction(Icons.Outlined.FolderOpen, "打开项目目录", onOpenProjectPicker)
+        SidebarAction(Icons.Outlined.Archive, "已归档任务", onOpenArchivedTasks)
+        CompactSearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            placeholder = { Text("Search tasks") },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Clear search", modifier = Modifier.size(17.dp))
-                    }
-                }
-            },
-            singleLine = true,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "PROJECTS",
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            placeholder = "搜索任务",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         )
         LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-            if (displayedProjects.isEmpty()) {
+            if (filteredThreads.isEmpty()) {
                 item(key = "empty-projects") {
                     Text(
-                        if (searchQuery.isBlank()) "No Codex conversations found" else "No matching tasks",
+                        if (searchQuery.isBlank()) "未找到 Codex 会话" else "无匹配任务",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            displayedProjects.forEach { project ->
-                item(key = "project-${project.id}") {
-                    val expanded = searchQuery.isNotBlank() || expandedProjects[project.id] == true
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                            .clickable { expandedProjects[project.id] = !expanded }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                            contentDescription = if (expanded) "Collapse project" else "Expand project",
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                project.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (expanded) Text(
-                                project.path,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            project.threads.size.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (pinnedThreads.isNotEmpty()) {
+                item(key = "pinned-header") { SidebarSectionLabel("置顶") }
+                items(pinnedThreads, key = { "pinned-${it.id}" }) { thread ->
+                    ThreadSidebarRow(
+                        thread = thread,
+                        selected = thread.id == state.selectedThreadId,
+                        onSelect = { onSelectThread(thread) },
+                        onRename = { onRenameThread(thread) },
+                        onArchive = { onArchiveThread(thread) },
+                        isPinned = thread.id in state.pinnedThreadIds,
+                        onSetPinned = { onSetThreadPinned(thread, it) },
+                    )
                 }
-                if (searchQuery.isNotBlank() || expandedProjects[project.id] == true) {
-                    item(key = "new-${project.id}") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                .clickable {
-                                    onSelectProject(project)
-                                    onNewThread()
-                                }
-                                .padding(start = 38.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("New task", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    items(project.threads, key = { "thread-${it.id}" }) { thread ->
-                        ThreadSidebarRow(
-                            thread = thread,
-                            selected = thread.id == state.selectedThreadId,
-                            onSelect = { onSelectThread(thread) },
-                            onRename = { onRenameThread(thread) },
-                            onArchive = { onArchiveThread(thread) },
-                            onSetPinned = { onSetThreadPinned(thread, it) },
-                        )
-                    }
+            }
+            if (recentThreads.isNotEmpty()) {
+                item(key = "recent-header") { SidebarSectionLabel("最近") }
+                items(recentThreads, key = { "recent-${it.id}" }) { thread ->
+                    ThreadSidebarRow(
+                        thread = thread,
+                        selected = thread.id == state.selectedThreadId,
+                        onSelect = { onSelectThread(thread) },
+                        onRename = { onRenameThread(thread) },
+                        onArchive = { onArchiveThread(thread) },
+                        isPinned = thread.id in state.pinnedThreadIds,
+                        onSetPinned = { onSetThreadPinned(thread, it) },
+                    )
                 }
             }
         }
         HorizontalDivider()
         Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenConnections).padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.Computer, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(state.activeConnection?.name ?: "Remote host", style = MaterialTheme.typography.labelLarge)
+                Text(state.activeConnection?.name ?: "远程主机", style = MaterialTheme.typography.labelLarge)
                 Text(
                     state.activeConnection?.let { "${it.username}@${it.host}" }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
@@ -605,7 +634,8 @@ private fun WorkspaceSidebar(
                 )
                 Text(
                     state.remoteAccount?.let { account ->
-                        account.email ?: account.planType ?: account.type ?: "Codex sign-in required"
+                    account.email ?: account.planType ?: account.type
+                        ?: if (account.canRunCodex) "自定义模型通道" else "需要登录 Codex"
                     }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.remoteAccount?.canRunCodex == false) {
@@ -617,9 +647,60 @@ private fun WorkspaceSidebar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(Icons.Outlined.Settings, contentDescription = "连接设置", modifier = Modifier.size(18.dp))
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Settings, contentDescription = "连接设置", modifier = Modifier.size(20.dp))
+            }
         }
         Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+@Composable
+private fun CompactSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.Search,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(7.dp))
+            Box(Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    Text(
+                        placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Outlined.Close, contentDescription = "清除搜索", modifier = Modifier.size(15.dp))
+                }
+            }
+        }
     }
 }
 
@@ -627,6 +708,7 @@ private fun WorkspaceSidebar(
 private fun ThreadSidebarRow(
     thread: RemoteThread,
     selected: Boolean,
+    isPinned: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit,
     onArchive: () -> Unit,
@@ -656,10 +738,10 @@ private fun ThreadSidebarRow(
                 maxLines = 1,
             )
         }
-        if (thread.isPinned) {
+        if (isPinned) {
             Icon(
                 Icons.Outlined.PushPin,
-                contentDescription = "Pinned",
+                contentDescription = "已置顶",
                 modifier = Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -670,7 +752,7 @@ private fun ThreadSidebarRow(
         }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.MoreVert, contentDescription = "Task actions", modifier = Modifier.size(17.dp))
+            Icon(Icons.Outlined.MoreVert, contentDescription = "任务操作", modifier = Modifier.size(17.dp))
             }
             ThreadActionsMenu(
                 expanded = menuOpen,
@@ -683,7 +765,7 @@ private fun ThreadSidebarRow(
                     menuOpen = false
                     onArchive()
                 },
-                isPinned = thread.isPinned,
+                isPinned = isPinned,
                 onSetPinned = {
                     menuOpen = false
                     onSetPinned(it)
@@ -708,13 +790,13 @@ private fun ThreadActionsMenu(
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
-            text = { Text("Rename") },
+                text = { Text("重命名") },
             leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
             onClick = onRename,
         )
         onCompact?.let { compact ->
             DropdownMenuItem(
-                text = { Text("Compact context") },
+                text = { Text("压缩上下文") },
                 leadingIcon = { Icon(Icons.Outlined.Compress, contentDescription = null) },
                 enabled = compactEnabled,
                 onClick = compact,
@@ -722,27 +804,27 @@ private fun ThreadActionsMenu(
         }
         onFork?.let { fork ->
             DropdownMenuItem(
-                text = { Text("Fork task") },
+                text = { Text("分叉任务") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null) },
                 onClick = fork,
             )
         }
         onReview?.let { review ->
             DropdownMenuItem(
-                text = { Text("Review changes") },
+                text = { Text("审查变更") },
                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
                 onClick = review,
             )
         }
         if (isPinned != null) {
             DropdownMenuItem(
-                text = { Text(if (isPinned) "Unpin" else "Pin") },
+                text = { Text(if (isPinned) "取消置顶" else "置顶") },
                 leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
                 onClick = { onSetPinned(!isPinned) },
             )
         }
         DropdownMenuItem(
-            text = { Text("Archive") },
+                text = { Text("归档") },
             leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
             onClick = onArchive,
         )
@@ -760,6 +842,16 @@ private fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit)
         Spacer(Modifier.width(10.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+private fun SidebarSectionLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -794,9 +886,12 @@ private fun WorkspaceContent(
     onSetPermissionMode: (PermissionMode) -> Unit,
     onLoadRemoteDirectory: (String) -> Unit,
     onClearRemoteDirectory: () -> Unit,
+    onOpenProjectPicker: () -> Unit,
+    onSwitchConnection: (SavedConnection) -> Unit,
     onStartLogin: () -> Unit,
     onOpenConnections: () -> Unit,
     onDismissNotice: () -> Unit,
+    onFetchRemoteAsset: (String, Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -806,15 +901,27 @@ private fun WorkspaceContent(
     var showMcpDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
+    var selectedRemoteFile by remember { mutableStateOf<RemoteFileReference?>(null) }
     val conversationKey = state.selectedThreadId ?: "project:${state.selectedProjectPath.orEmpty()}"
     val conversationListState = remember(conversationKey) { LazyListState() }
     var followLatest by remember(conversationKey) { mutableStateOf(true) }
     var hasPositionedConversation by remember(conversationKey) { mutableStateOf(false) }
     val currentThread = state.threads.firstOrNull { it.id == state.selectedThreadId }
+    val remoteAssetUi = RemoteAssetUiContext(
+        basePath = currentThread?.cwd ?: state.selectedProjectPath.orEmpty(),
+        homePath = remoteHomePath(state.remoteServer?.codexHome),
+        platform = state.activeConnection?.platform ?: RemotePlatform.AUTO,
+        assets = state.remoteAssets,
+        autoFetchImages = !state.isDataSaverActive,
+        onFetch = onFetchRemoteAsset,
+        onOpenFile = { reference ->
+            selectedRemoteFile = reference
+            onFetchRemoteAsset(reference.remotePath, false)
+        },
+    )
     val canCompose = state.connectionStatus == ConnectionStatus.CONNECTED &&
         state.remoteAccount?.canRunCodex == true &&
-        state.models.isNotEmpty() &&
-        (state.selectedProjectPath?.isNotBlank() == true || state.selectedThreadId != null)
+        state.models.isNotEmpty()
     LaunchedEffect(state.notice) {
         state.notice?.let {
             snackbarHostState.showSnackbar(it)
@@ -828,7 +935,8 @@ private fun WorkspaceContent(
             pendingGoalObjective = null
         }
     }
-    Scaffold(
+    CompositionLocalProvider(LocalRemoteAssetUiContext provides remoteAssetUi) {
+        Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -875,14 +983,14 @@ private fun WorkspaceContent(
         when (state.connectionStatus) {
             ConnectionStatus.CONNECTING -> ConnectionState(
                 icon = null,
-                title = "Connecting over SSH",
+        title = "正在通过 SSH 连接",
                 detail = state.connectionMessage,
                 loading = true,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
             ConnectionStatus.ERROR -> ConnectionState(
                 icon = Icons.Outlined.ErrorOutline,
-                title = "Connection failed",
+        title = "连接失败",
                 detail = state.connectionMessage,
                 loading = false,
                 action = onOpenConnections,
@@ -896,74 +1004,98 @@ private fun WorkspaceContent(
                 )
                 state.models.isEmpty() -> ConnectionState(
                     icon = Icons.Outlined.ErrorOutline,
-                    title = "No remote models",
+        title = "无远程模型",
                     detail = "远端 app-server 没有返回可用模型。请检查远端 Codex 版本和模型提供方配置。",
                     loading = false,
                     modifier = Modifier.fillMaxSize().padding(padding),
                 )
                 else -> Column(Modifier.fillMaxSize().padding(padding)) {
-                    Conversation(
-                        state = state,
-                        listState = conversationListState,
-                        followLatest = followLatest,
-                        onFollowLatestChange = { followLatest = it },
-                        hasPositionedConversation = hasPositionedConversation,
-                        onConversationPositioned = { hasPositionedConversation = true },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        onLoadOlderHistory = onLoadOlderHistory,
-                    )
+                    CompositionLocalProvider(
+                        LocalConversationFontScale provides state.fontSettings.conversationScale,
+                    ) {
+                        ProvideFontScale(
+                            state.fontSettings.conversationScale / state.fontSettings.interfaceScale,
+                        ) {
+                            Conversation(
+                                state = state,
+                                listState = conversationListState,
+                                followLatest = followLatest,
+                                onFollowLatestChange = { followLatest = it },
+                                hasPositionedConversation = hasPositionedConversation,
+                                onConversationPositioned = { hasPositionedConversation = true },
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                onLoadOlderHistory = onLoadOlderHistory,
+                            )
+                        }
+                    }
                     if (canCompose) {
-                        Composer(
-                            state = state,
-                            onSend = onSend,
-                            onStop = onStop,
-                            onCompactThread = onCompactThread,
-                            onForkThread = onForkThread,
-                            onOpenReview = {
-                                if (state.selectedThreadId == null) {
-                                    onStartReview(ReviewTargetKind.UNCOMMITTED_CHANGES, "")
-                                } else {
-                                    showReviewDialog = true
-                                }
-                            },
-                            onRunInit = onRunInit,
-                            onOpenMcpStatus = {
-                                showMcpDialog = true
-                                onLoadMcpStatus()
-                            },
-                            onOpenFeedback = { showFeedbackDialog = true },
-                            onEditGoal = { showGoalEditor = true },
-                            onSetGoalStatus = onSetGoalStatus,
-                            onClearGoal = onClearGoal,
-                            onShowStatus = {
-                                showStatusDialog = true
-                                onShowStatus()
-                            },
-                            onNewThread = onNewThread,
-                            onRenameCurrentThread = onRenameCurrentThread,
-                            onArchiveCurrentThread = onArchiveCurrentThread,
-                            onSetModel = onSetModel,
-                            onSetReasoningEffort = onSetReasoningEffort,
-                            onSetServiceTier = onSetServiceTier,
-                            onSetCollaborationMode = onSetCollaborationMode,
-                            onSetPermissionProfile = onSetPermissionProfile,
-                            onSetPermissionMode = onSetPermissionMode,
-                            onLoadRemoteDirectory = onLoadRemoteDirectory,
-                            onClearRemoteDirectory = onClearRemoteDirectory,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        ProvideFontScale(
+                            state.fontSettings.composerScale / state.fontSettings.interfaceScale,
+                        ) {
+                            Composer(
+                                state = state,
+                                onSend = onSend,
+                                onStop = onStop,
+                                onCompactThread = onCompactThread,
+                                onForkThread = onForkThread,
+                                onOpenReview = {
+                                    if (state.selectedThreadId == null) {
+                                        onStartReview(ReviewTargetKind.UNCOMMITTED_CHANGES, "")
+                                    } else {
+                                        showReviewDialog = true
+                                    }
+                                },
+                                onRunInit = onRunInit,
+                                onOpenMcpStatus = {
+                                    showMcpDialog = true
+                                    onLoadMcpStatus()
+                                },
+                                onOpenFeedback = { showFeedbackDialog = true },
+                                onEditGoal = { showGoalEditor = true },
+                                onSetGoalStatus = onSetGoalStatus,
+                                onClearGoal = onClearGoal,
+                                onShowStatus = {
+                                    showStatusDialog = true
+                                    onShowStatus()
+                                },
+                                onNewThread = onNewThread,
+                                onRenameCurrentThread = onRenameCurrentThread,
+                                onArchiveCurrentThread = onArchiveCurrentThread,
+                                onSetModel = onSetModel,
+                                onSetReasoningEffort = onSetReasoningEffort,
+                                onSetServiceTier = onSetServiceTier,
+                                onSetCollaborationMode = onSetCollaborationMode,
+                                onSetPermissionProfile = onSetPermissionProfile,
+                                onSetPermissionMode = onSetPermissionMode,
+                                onLoadRemoteDirectory = onLoadRemoteDirectory,
+                                onClearRemoteDirectory = onClearRemoteDirectory,
+                                onOpenProjectPicker = onOpenProjectPicker,
+                                onSwitchConnection = onSwitchConnection,
+                                onOpenConnections = onOpenConnections,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
             ConnectionStatus.DISCONNECTED -> ConnectionState(
                 icon = Icons.Outlined.Computer,
-                title = "Disconnected",
+        title = "已断开",
                 detail = state.activeConnection?.name.orEmpty(),
                 loading = false,
                 action = onOpenConnections,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
+        }
+    }
+    selectedRemoteFile?.let { reference ->
+        RemoteFileDialog(
+            reference = reference,
+            state = state.remoteAssets[reference.remotePath],
+            onRetry = { onFetchRemoteAsset(reference.remotePath, false) },
+            onDismiss = { selectedRemoteFile = null },
+        )
     }
     if (showGoalEditor) {
         GoalEditorDialog(
@@ -1025,7 +1157,7 @@ private fun ThreadHeaderOverflow(
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "Task actions")
+        Icon(Icons.Outlined.MoreVert, contentDescription = "任务操作")
         }
         ThreadActionsMenu(
             expanded = expanded,
@@ -1105,7 +1237,7 @@ internal fun groupConsecutiveCommands(timeline: List<TimelineItem>): List<Timeli
                 buildString {
                     append(commandIndex + 1)
                     append(". ")
-                    append(command.title.ifBlank { "Command" })
+        append(command.title.ifBlank { "命令" })
                     if (command.body.isNotBlank()) {
                         append('\n')
                         append(command.body.trimEnd())
@@ -1183,15 +1315,25 @@ private fun Conversation(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (state.isBusy) "正在加载最近消息" else project?.name ?: "No remote Codex history",
+        if (state.isBusy) "正在加载最近消息" else "我们要构建什么？",
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    project?.path ?: state.connectionMessage,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!state.isBusy) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "当前项目：${project?.name ?: "无"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (project == null || state.connectionStatus != ConnectionStatus.CONNECTED) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        state.connectionMessage,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (state.hasOlderHistory && !state.isBusy) {
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = onLoadOlderHistory) {
@@ -1397,7 +1539,7 @@ private fun Conversation(
                     ) {
                         CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(9.dp))
-                        Text("Working", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("运行中", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1494,39 +1636,37 @@ private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
                 }
             }
         }
-        TimelineKind.AGENT -> Column(modifier) {
-            MarkdownBody(item.body, Modifier.testTag("timeline-agent-${item.id}"))
-        }
+        TimelineKind.AGENT -> AgentMessage(item, modifier)
         TimelineKind.REASONING -> ExpandableTool(
             modifier,
             Icons.Outlined.SmartToy,
-            item.title.ifBlank { "Reasoning" },
+        item.title.ifBlank { "推理" },
             item.body,
             item.status,
             expansionKey = item.id,
-            autoCollapseOnComplete = true,
+            autoCollapseOnComplete = false,
         )
         TimelineKind.PLAN -> ExpandableTool(
             modifier,
             Icons.AutoMirrored.Outlined.List,
-            item.title.ifBlank { "Plan" },
+        item.title.ifBlank { "计划" },
             item.body,
             item.status,
             expansionKey = item.id,
             autoCollapseOnComplete = true,
         )
         TimelineKind.COMMAND -> ExpandableTool(
-            modifier, Icons.Outlined.Terminal, item.title.ifBlank { "Command" }, item.body, item.status,
-            expansionKey = item.id, mono = true, autoCollapseOnComplete = true,
+        modifier, Icons.Outlined.Terminal, "运行了一个命令", commandBodyForDisplay(item.title, item.body), item.status,
+            expansionKey = item.id, mono = true, autoCollapseOnComplete = false,
         )
         TimelineKind.FILE_CHANGE -> FileChangesTool(item, modifier)
         TimelineKind.TOOL -> ExpandableTool(
-            modifier, Icons.Outlined.Build, item.title.ifBlank { "Tool" }, item.body, item.status,
-            expansionKey = item.id, mono = true, autoCollapseOnComplete = true,
+        modifier, Icons.Outlined.Build, item.title.ifBlank { "工具" }, item.body, item.status,
+            expansionKey = item.id, mono = true, autoCollapseOnComplete = false,
         )
         TimelineKind.REVIEW -> ExpandableTool(
-            modifier, Icons.Outlined.Code, item.title.ifBlank { "Code review" }, item.body, item.status,
-            expansionKey = item.id, autoCollapseOnComplete = true,
+        modifier, Icons.Outlined.Code, item.title.ifBlank { "代码审查" }, item.body, item.status,
+            expansionKey = item.id, autoCollapseOnComplete = false,
         )
         TimelineKind.COMPACTION -> Row(
             modifier = modifier.padding(vertical = 6.dp),
@@ -1540,14 +1680,14 @@ private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                item.title.ifBlank { "Context compacted" },
+        item.title.ifBlank { "上下文已压缩" },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             HorizontalDivider(Modifier.weight(1f).padding(start = 8.dp))
         }
         TimelineKind.ERROR -> ExpandableTool(
-            modifier, Icons.Outlined.ErrorOutline, item.title.ifBlank { "Error" }, item.body, item.status,
+            modifier, Icons.Outlined.ErrorOutline, item.title.ifBlank { "错误" }, item.body, item.status,
             expansionKey = item.id,
         )
     }
@@ -1555,16 +1695,13 @@ private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
 
 @Composable
 private fun FileChangesTool(item: TimelineItem, modifier: Modifier) {
-    var expanded by remember(item.id) { mutableStateOf(item.status.isTimelineItemRunning()) }
-    LaunchedEffect(item.id, item.status) {
-        expanded = item.status.isTimelineItemRunning()
-    }
+    var expanded by remember(item.id) { mutableStateOf(false) }
     val counts = item.fileChanges.fold(0 to 0) { total, change ->
         val changeCounts = diffLineCounts(change.diff)
         total.first + changeCounts.first to total.second + changeCounts.second
     }
     val title = when (item.fileChanges.size) {
-        0 -> item.title.ifBlank { "File changes" }
+        0 -> item.title.ifBlank { "文件变更" }
         1 -> item.fileChanges.first().path
         else -> "已编辑 ${item.fileChanges.size} 个文件"
     }
@@ -1606,7 +1743,7 @@ private fun FileChangesTool(item: TimelineItem, modifier: Modifier) {
                 HorizontalDivider()
                 if (item.fileChanges.isEmpty()) {
                     Text(
-                        item.body.ifBlank { "No file details" },
+        item.body.ifBlank { "无文件详情" },
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         style = MonoText,
                     )
@@ -1696,10 +1833,10 @@ internal fun diffLineCounts(diff: String): Pair<Int, Int> {
 }
 
 private fun String.displayFileChangeKind(): String = when (lowercase()) {
-    "add", "added", "create", "created" -> "Added"
-    "delete", "deleted", "remove", "removed" -> "Deleted"
-    "rename", "renamed", "move", "moved" -> "Renamed"
-    else -> "Modified"
+        "add", "added", "create", "created" -> "新增"
+        "delete", "deleted", "remove", "removed" -> "删除"
+        "rename", "renamed", "move", "moved" -> "重命名"
+        else -> "修改"
 }
 
 @Composable
@@ -1732,7 +1869,7 @@ private fun ExpandableTool(
                 Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(9.dp))
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (status.isNotBlank()) Text(status.displayStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
@@ -1761,13 +1898,412 @@ internal fun String.isTimelineItemRunning(): Boolean =
         equals("running", ignoreCase = true) ||
         equals("started", ignoreCase = true)
 
+internal fun isGenericCommandTitle(title: String): Boolean {
+    val normalized = title.trim()
+    return normalized.isBlank() ||
+        normalized.contains("运行了一段代码") ||
+        normalized.equals("运行代码", ignoreCase = true) ||
+        normalized.equals("run code", ignoreCase = true) ||
+        normalized.equals("ran code", ignoreCase = true)
+}
+
+internal fun commandBodyForDisplay(title: String, body: String): String = buildString {
+    val command = title.trim().takeUnless(::isGenericCommandTitle)
+    if (command != null) {
+        append("$ ")
+        append(command)
+    }
+    val output = body.trimEnd()
+    if (output.isNotBlank()) {
+        if (isNotEmpty()) append("\n\n")
+        append(output)
+    }
+}.ifBlank { "（无输出）" }
+
+internal fun String.displayStatus(): String = when {
+    isTimelineItemRunning() -> "运行中"
+    equals("completed", ignoreCase = true) -> "已完成"
+    equals("failed", ignoreCase = true) -> "失败"
+    equals("cancelled", ignoreCase = true) || equals("canceled", ignoreCase = true) -> "已取消"
+    equals("interrupted", ignoreCase = true) -> "已中断"
+    else -> this
+}
+
+@Composable
+private fun AgentMessage(item: TimelineItem, modifier: Modifier = Modifier) {
+    val remoteUi = LocalRemoteAssetUiContext.current
+    val imageReferences = remember(item.body, remoteUi.basePath, remoteUi.homePath, remoteUi.platform) {
+        remoteImageReferences(item.body, remoteUi.basePath, remoteUi.homePath, remoteUi.platform)
+    }
+    val fileReferences = remember(item.body, remoteUi.basePath, remoteUi.homePath, remoteUi.platform) {
+        remoteFileReferences(item.body, remoteUi.basePath, remoteUi.homePath, remoteUi.platform)
+    }
+    LaunchedEffect(imageReferences, remoteUi.basePath, remoteUi.homePath, remoteUi.platform) {
+        if (remoteUi.autoFetchImages) {
+            imageReferences.forEach { reference ->
+                val state = remoteUi.assets[reference.remotePath]
+                if (state?.asset == null && state?.isLoading != true) {
+                    remoteUi.onFetch(reference.remotePath, true)
+                }
+            }
+        }
+    }
+    val rendered = remember(item.body, remoteUi.assets, remoteUi.basePath, remoteUi.homePath, remoteUi.platform) {
+        rewriteRemoteImageSources(
+            markdown = item.body,
+            basePath = remoteUi.basePath,
+            homePath = remoteUi.homePath,
+            platform = remoteUi.platform,
+        )
+    }
+    Column(modifier) {
+        MarkdownBody(rendered, Modifier.testTag("timeline-agent-${item.id}"))
+        if (imageReferences.isNotEmpty()) {
+            Spacer(Modifier.height(9.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                imageReferences.forEach { reference ->
+                    RemoteImageAttachment(
+                        reference = reference,
+                        state = remoteUi.assets[reference.remotePath],
+                        onRetry = { remoteUi.onFetch(reference.remotePath, true) },
+                    )
+                }
+            }
+        }
+        if (fileReferences.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                fileReferences.forEach { reference ->
+                    RemoteFileLink(
+                        reference = reference,
+                        state = remoteUi.assets[reference.remotePath],
+                        onClick = { remoteUi.onOpenFile(reference) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteImageAttachment(
+    reference: RemoteImageReference,
+    state: RemoteAssetState?,
+    onRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    when {
+        state?.isLoading == true -> Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 92.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(11.dp))
+                Column {
+                    Text(reference.label, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "正在通过 SSH/SFTP 取回远端图片…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        state == null -> Surface(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry),
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(reference.label, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "点击取回远端图片",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        state.error != null -> Surface(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry),
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(reference.label, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "${state.error} · 点击重试",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        state.asset != null -> {
+            val asset = state.asset
+            var image by remember(asset.localPath) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(asset.localPath) {
+                image = withContext(Dispatchers.IO) {
+                    decodeSampledRemoteImage(asset.localPath)?.asImageBitmap()
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                val bitmap = image
+                if (bitmap != null) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val ratio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+                        val previewHeight = (maxWidth / ratio).coerceAtMost(900.dp)
+                        ComposeImage(
+                            bitmap = bitmap,
+                            contentDescription = reference.label,
+                            modifier = Modifier.fillMaxWidth().height(previewHeight)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { launchRemoteFile(context, asset, share = false) }
+                                .testTag("remote-image-${reference.remotePath}"),
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(140.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        reference.label,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = {
+                        launchRemoteFile(context, asset, share = true)
+                    }) {
+                        Text("保存 / 分享")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun decodeSampledRemoteImage(path: String): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 2_048 || bounds.outHeight / sampleSize > 2_048) {
+        sampleSize *= 2
+    }
+    return runCatching {
+        BitmapFactory.decodeFile(
+            path,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            },
+        )
+    }.getOrNull()
+}
+
+@Composable
+private fun RemoteFileLink(
+    reference: RemoteFileReference,
+    state: RemoteAssetState?,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .testTag("remote-file-${reference.remotePath}"),
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                state?.isLoading == true -> CircularProgressIndicator(
+                    modifier = Modifier.size(17.dp),
+                    strokeWidth = 1.8.dp,
+                )
+                state?.error != null -> Icon(
+                    Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+                else -> Icon(
+                    Icons.Outlined.FileDownload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    reference.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    when {
+                        state?.isLoading == true -> "正在通过 SSH/SFTP 取回…"
+                        state?.error != null -> "${state.error} · 点击重试"
+                        state?.asset != null -> "已取回 · 点击打开或保存"
+                        else -> "点击取回远端文件"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Outlined.ChevronRight, contentDescription = null, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun RemoteFileDialog(
+    reference: RemoteFileReference,
+    state: RemoteAssetState?,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val asset = state?.asset
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
+        title = {
+            Text(
+                reference.label,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(
+                    when {
+                        state?.isLoading == true -> "正在通过 SSH/SFTP 从远端取回文件…"
+                        state?.error != null -> "取回失败：${state.error}"
+                        asset != null -> "文件已取回到手机缓存，可以打开或分享保存。"
+                        else -> "准备取回远端文件…"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    reference.remotePath,
+                    style = MonoText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state?.error != null) {
+                    Button(onClick = onRetry) { Text("重试") }
+                } else if (asset != null) {
+                    TextButton(onClick = {
+                        launchRemoteFile(context, asset, share = false)
+                        onDismiss()
+                    }) {
+                        Text("打开")
+                    }
+                    Button(onClick = {
+                        launchRemoteFile(context, asset, share = true)
+                        onDismiss()
+                    }) {
+                        Text("分享 / 保存")
+                    }
+                } else {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
+}
+
+private fun launchRemoteFile(context: Context, asset: RemoteAsset, share: Boolean) {
+    val file = File(asset.localPath)
+    if (!file.exists()) {
+        Toast.makeText(context, "文件缓存已失效，请重新取回", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val intent = if (share) {
+        Intent(Intent.ACTION_SEND).apply {
+            type = asset.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(asset.displayName, uri)
+        }
+    } else {
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, asset.mimeType)
+            clipData = ClipData.newRawUri(asset.displayName, uri)
+        }
+    }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val chooser = Intent.createChooser(
+        intent,
+        if (share) "分享或保存文件" else "打开文件",
+    )
+    try {
+        context.startActivity(chooser)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "手机上找不到可以处理此文件的 App", Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 private fun MarkdownBody(text: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val conversationFontScale = LocalConversationFontScale.current
+    val baseTextSizeSp = remember(context) {
+        TextView(context).textSize / context.resources.displayMetrics.scaledDensity
+    }
+    val bodyTextSizeSp = baseTextSizeSp * conversationFontScale
     val latexTextSize = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
     val markwon = remember(context, latexTextSize) {
         Markwon.builder(context)
+            .usePlugin(GlideImagesPlugin.create(context))
             .usePlugin(MarkwonInlineParserPlugin.create())
             .usePlugin(JLatexMathPlugin.create(latexTextSize) { builder -> builder.inlinesEnabled(true) })
             .usePlugin(StrikethroughPlugin.create())
@@ -1787,6 +2323,7 @@ private fun MarkdownBody(text: String, modifier: Modifier = Modifier) {
         },
         update = { textView ->
             textView.setTextColor(textColor)
+            textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
             markwon.setMarkdown(textView, rendered)
         },
         modifier = modifier.fillMaxWidth(),
@@ -1899,6 +2436,9 @@ private fun Composer(
     onSetPermissionMode: (PermissionMode) -> Unit,
     onLoadRemoteDirectory: (String) -> Unit,
     onClearRemoteDirectory: () -> Unit,
+    onOpenProjectPicker: () -> Unit,
+    onSwitchConnection: (SavedConnection) -> Unit,
+    onOpenConnections: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var text by remember(state.selectedThreadId) { mutableStateOf(TextFieldValue()) }
@@ -1910,6 +2450,7 @@ private fun Composer(
     var modelSettingsPage by remember(state.selectedThreadId) { mutableStateOf(ModelSettingsPage.ROOT) }
     var addMenuOpen by remember(state.selectedThreadId) { mutableStateOf(false) }
     var showRemotePathPicker by remember(state.selectedThreadId) { mutableStateOf(false) }
+    var connectionMenuOpen by remember { mutableStateOf(false) }
     var goalModeActive by remember(state.selectedThreadId) { mutableStateOf(false) }
     var policyMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -1922,13 +2463,10 @@ private fun Composer(
                 attachments = (attachments + attachment).takeLast(MAX_COMPOSER_IMAGES)
                 attachmentError = null
             }.onFailure { error ->
-                attachmentError = error.message ?: "Unable to attach image"
+                attachmentError = error.message ?: "无法附加图片"
             }
         }
     }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val density = LocalDensity.current
-    val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
     val composerMenuProperties = remember { PopupProperties(focusable = false) }
     val selectedModel = state.models.firstOrNull { it.id == state.selectedModel }
     val selectedServiceTier = selectedModel?.serviceTiers?.firstOrNull { it.id == state.selectedServiceTier }
@@ -1945,7 +2483,7 @@ private fun Composer(
             selectedModel?.serviceTiers.orEmpty().map { tier ->
                 SlashCommand(
                     name = tier.id.lowercase(),
-                    description = tier.description.ifBlank { "Use ${tier.name} service tier" },
+        description = tier.description.ifBlank { "使用 ${tier.name} 服务档位" },
                     icon = Icons.Outlined.SmartToy,
                     action = SlashCommandAction.SERVICE_TIER,
                     value = tier.id,
@@ -2156,6 +2694,99 @@ private fun Composer(
                 shadowElevation = 2.dp,
             ) {
                 Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    if (state.selectedThreadId == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable { connectionMenuOpen = true },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Outlined.Computer, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            state.activeConnection?.name ?: "远程主机",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                        )
+                                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = connectionMenuOpen,
+                                    onDismissRequest = { connectionMenuOpen = false },
+                                    modifier = Modifier.widthIn(max = 280.dp),
+                                ) {
+                                    Text(
+                                        "切换服务器",
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    state.savedConnections.forEach { saved ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(saved.name, style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        "${saved.username}@${saved.host}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            trailingIcon = if (saved.id == state.activeConnection?.id) {
+                                                { Icon(Icons.Outlined.Check, contentDescription = "当前服务器", modifier = Modifier.size(16.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                connectionMenuOpen = false
+                                                if (saved.id != state.activeConnection?.id) onSwitchConnection(saved)
+                                            },
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("添加服务器…") },
+                                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            connectionMenuOpen = false
+                                            onOpenConnections()
+                                        },
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable(onClick = onOpenProjectPicker),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        state.projects.firstOrNull { it.path == state.selectedProjectPath }?.name
+                                            ?: "选择项目",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 160.dp),
+                                    )
+                                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
                     if (attachments.isNotEmpty()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -2184,7 +2815,7 @@ private fun Composer(
                                             onClick = { attachments = attachments.filterNot { it.id == attachment.id } },
                                             modifier = Modifier.size(28.dp),
                                         ) {
-                                            Icon(Icons.Outlined.Close, contentDescription = "Remove image", modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.Close, contentDescription = "移除图片", modifier = Modifier.size(15.dp))
                                         }
                                     }
                                 }
@@ -2225,7 +2856,7 @@ private fun Composer(
                                         if (goalModeActive) {
                                             "描述你的目标，最好包含可衡量的结果"
                                         } else {
-                                            "Ask Codex"
+            "向 Codex 提问"
                                         },
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2302,6 +2933,17 @@ private fun Composer(
                                     maxLabelWidth = 88.dp,
                                     leadingIcon = Icons.Outlined.Tune,
                                     showChevron = false,
+                                    labelColor = if (
+                                        permissionModeFor(
+                                            state.selectedPermissionProfile,
+                                            state.approvalPolicy,
+                                            state.approvalsReviewer,
+                                        ) == PermissionMode.FULL_ACCESS
+                                    ) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        null
+                                    },
                                     onClick = { policyMenu = true },
                                 )
                                 PermissionDropdown(
@@ -2331,29 +2973,6 @@ private fun Composer(
                                     modifier = Modifier.testTag("composer-goal-marker"),
                                 )
                             }
-                        }
-                        if (isKeyboardVisible) {
-                            IconButton(
-                                onClick = { keyboardController?.hide() },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.KeyboardHide,
-                                    contentDescription = "Hide keyboard",
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (state.isTurnRunning) {
-                            IconButton(
-                                onClick = onStop,
-                                enabled = state.activeTurnId != null,
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Outlined.Stop, contentDescription = "停止")
-                            }
-                            Spacer(Modifier.width(4.dp))
                         }
                         ContextUsageRing(
                             usage = state.threadTokenUsage,
@@ -2392,14 +3011,20 @@ private fun Composer(
                             )
                         }
                         Spacer(Modifier.width(3.dp))
+                        val hasDraft = text.text.isNotBlank() || attachments.isNotEmpty()
+                        val showStop = state.isTurnRunning && !hasDraft
                         Surface(
                             modifier = Modifier.size(34.dp),
-                            shape = CircleShape,
+                            shape = if (showStop) RoundedCornerShape(11.dp) else CircleShape,
                             color = MaterialTheme.colorScheme.primary,
                         ) {
                             IconButton(
                                 onClick = {
-                                    if (text.text.isNotBlank() || attachments.isNotEmpty()) {
+                                    if (showStop) {
+                                        onStop()
+                                        return@IconButton
+                                    }
+                                    if (hasDraft) {
                                         val exactCommand = text.text.trim().takeIf { attachments.isEmpty() }
                                             ?.takeIf { it.startsWith('/') && it.drop(1).none(Char::isWhitespace) }
                                             ?.drop(1)
@@ -2427,19 +3052,31 @@ private fun Composer(
                                         }
                                     }
                                 },
-                                enabled = if (goalModeActive || inlineGoalObjective != null) {
-                                    text.text.isNotBlank() && !state.isTurnRunning && !state.isGoalLoading
+                                enabled = if (showStop) {
+                                    state.activeTurnId != null
+                                } else if (goalModeActive || inlineGoalObjective != null) {
+                                    text.text.isNotBlank() && !state.isGoalLoading
                                 } else {
-                                    (text.text.isNotBlank() || attachments.isNotEmpty()) &&
-                                        (!state.isTurnRunning || state.activeTurnId != null)
+                                    hasDraft &&
+                                        !state.isGoalLoading
                                 },
                                 modifier = Modifier.testTag("composer-send"),
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = if (state.isTurnRunning) "追加到当前任务" else "发送",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                )
+                                if (showStop) {
+                                    Icon(
+                                        Icons.Filled.Stop,
+                                        contentDescription = "停止",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.ArrowUpward,
+                                        contentDescription = "发送",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -2588,6 +3225,276 @@ private fun AddMenuItem(
 }
 
 @Composable
+private fun ProjectPickerDialog(
+    state: AppUiState,
+    onNavigate: (String) -> Unit,
+    onChoose: (String) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onClearCreateError: () -> Unit,
+    onLeaveProject: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val root = state.projectRoot
+    val currentPath = state.projectPickerPath ?: root
+    val parentPath = remoteParentPath(currentPath)?.takeIf { remotePathWithinRoot(root, it) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var folderName by remember { mutableStateOf("") }
+    var requestedFolderPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.projectPickerPath, state.isProjectFolderCreating, requestedFolderPath) {
+        val requested = requestedFolderPath ?: return@LaunchedEffect
+        if (!state.isProjectFolderCreating && state.projectPickerPath == requested) {
+            showCreateFolder = false
+            folderName = ""
+            requestedFolderPath = null
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("打开项目目录") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        root.trimEnd('/').substringAfterLast('/').ifBlank { root } +
+                            currentPath.removePrefix(root).replace("/", " › "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                ) {
+                    when {
+                        state.isProjectPickerLoading -> Box(
+                            Modifier.fillMaxWidth().height(150.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                        state.projectPickerError != null -> Column(
+                            Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(16.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                state.projectPickerError,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            TextButton(onClick = { onNavigate(currentPath) }) { Text("重试") }
+                        }
+                        else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                            if (parentPath != null) {
+                                item(key = "parent") {
+                                    RemotePathRow("上一级", true) { onNavigate(parentPath) }
+                                }
+                            }
+                            items(state.projectPickerEntries, key = { it.name }) { entry ->
+                                val childPath = appendRemotePath(currentPath, entry.name)
+                                RemotePathRow(entry.name, true) { onNavigate(childPath) }
+                            }
+                            if (state.projectPickerEntries.isEmpty()) {
+                                item {
+                                    Text(
+                                        "该文件夹还没有子目录",
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProjectPickerAction(
+                        title = "新建文件夹",
+                        subtitle = "命名并创建",
+                        icon = Icons.Outlined.CreateNewFolder,
+                        emphasized = true,
+                        enabled = !state.isProjectPickerLoading,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            folderName = ""
+                            requestedFolderPath = null
+                            onClearCreateError()
+                            showCreateFolder = true
+                        },
+                    )
+                    ProjectPickerAction(
+                        title = "不在项目中",
+                        subtitle = "使用默认位置",
+                        icon = Icons.Outlined.Close,
+                        emphasized = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onLeaveProject,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onChoose(currentPath) },
+                enabled = !state.isProjectPickerLoading,
+            ) {
+                Text("在此开新任务")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+    if (showCreateFolder) {
+        CreateProjectFolderDialog(
+            currentPath = currentPath,
+            name = folderName,
+            isCreating = state.isProjectFolderCreating,
+            error = state.projectFolderCreateError,
+            onNameChange = {
+                folderName = it
+                requestedFolderPath = null
+                onClearCreateError()
+            },
+            onCreate = {
+                requestedFolderPath = appendRemotePath(currentPath, folderName.trim())
+                onCreateFolder(folderName)
+            },
+            onDismiss = {
+                if (!state.isProjectFolderCreating) {
+                    showCreateFolder = false
+                    requestedFolderPath = null
+                    onClearCreateError()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProjectPickerAction(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        emphasized -> MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+        emphasized -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        emphasized -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        modifier = modifier.height(62.dp).clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = contentColor,
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateProjectFolderDialog(
+    currentPath: String,
+    name: String,
+    isCreating: Boolean,
+    error: String?,
+    onNameChange: (String) -> Unit,
+    onCreate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
+        title = { Text("新建项目文件夹") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "创建位置：$currentPath",
+                    style = MonoText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    modifier = Modifier.fillMaxWidth().testTag("project-folder-name"),
+                    label = { Text("文件夹名称") },
+                    singleLine = true,
+                    enabled = !isCreating,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message) } },
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onCreate,
+                enabled = name.isNotBlank() && !isCreating,
+            ) {
+                if (isCreating) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text(if (isCreating) "正在创建…" else "创建文件夹")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isCreating) { Text("取消") }
+        },
+    )
+}
+
+@Composable
 private fun RemotePathPickerDialog(
     state: AppUiState,
     projectRoot: String,
@@ -2732,7 +3639,7 @@ private fun GoalBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Goal · ${goal.status.displayGoalStatus()}",
+        "目标 · ${goal.status.displayGoalStatus()}",
                 style = MaterialTheme.typography.labelSmall,
                 color = goal.status.goalStatusColor(),
             )
@@ -2742,7 +3649,7 @@ private fun GoalBar(
             Spacer(Modifier.width(7.dp))
         }
         IconButton(onClick = onEdit, enabled = !loading, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Edit, contentDescription = "Edit goal", modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Edit, contentDescription = "编辑目标", modifier = Modifier.size(18.dp))
         }
         when (goal.status) {
             ThreadGoalStatus.ACTIVE -> IconButton(
@@ -2750,7 +3657,7 @@ private fun GoalBar(
                 enabled = !loading,
                 modifier = Modifier.size(34.dp),
             ) {
-                Icon(Icons.Outlined.Pause, contentDescription = "Pause goal", modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Pause, contentDescription = "暂停目标", modifier = Modifier.size(18.dp))
             }
             ThreadGoalStatus.PAUSED,
             ThreadGoalStatus.BLOCKED,
@@ -2760,14 +3667,14 @@ private fun GoalBar(
                 enabled = !loading,
                 modifier = Modifier.size(34.dp),
             ) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = "Resume goal", modifier = Modifier.size(19.dp))
+                Icon(Icons.Outlined.PlayArrow, contentDescription = "恢复目标", modifier = Modifier.size(19.dp))
             }
             ThreadGoalStatus.BUDGET_LIMITED,
             ThreadGoalStatus.COMPLETE,
             -> Unit
         }
         IconButton(onClick = onClear, enabled = !loading, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "Clear goal", modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Close, contentDescription = "清除目标", modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -2783,14 +3690,14 @@ private fun GoalEditorDialog(
     var objective by remember(initialObjective) { mutableStateOf(initialObjective) }
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
-        title = { Text(if (initialObjective.isBlank()) "Add goal" else "Edit goal") },
+        title = { Text(if (initialObjective.isBlank()) "添加目标" else "编辑目标") },
         text = {
             Column {
                 OutlinedTextField(
                     value = objective,
                     onValueChange = { objective = it },
                     modifier = Modifier.fillMaxWidth().testTag("goal-editor-input"),
-                    label = { Text("Goal") },
+        label = { Text("目标") },
                     minLines = 2,
                     maxLines = 5,
                     enabled = !isSaving,
@@ -2806,11 +3713,11 @@ private fun GoalEditorDialog(
                 onClick = { onSave(objective) },
                 enabled = objective.isNotBlank() && !isSaving,
             ) {
-                Text(if (isSaving) "Saving…" else "Save")
+            Text(if (isSaving) "保存中…" else "保存")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !isSaving) { Text("取消") }
         },
     )
 }
@@ -2824,21 +3731,21 @@ private fun ReviewDialog(
     var targetValue by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Code review") },
+        title = { Text("代码审查") },
         text = {
             Column {
                 ReviewTargetOption(
-                    label = "Uncommitted changes",
+            label = "未提交的变更",
                     selected = target == ReviewTargetKind.UNCOMMITTED_CHANGES,
                     onSelect = { target = ReviewTargetKind.UNCOMMITTED_CHANGES },
                 )
                 ReviewTargetOption(
-                    label = "Compare with base branch",
+            label = "与基准分支比较",
                     selected = target == ReviewTargetKind.BASE_BRANCH,
                     onSelect = { target = ReviewTargetKind.BASE_BRANCH },
                 )
                 ReviewTargetOption(
-                    label = "Custom review",
+            label = "自定义审查",
                     selected = target == ReviewTargetKind.CUSTOM,
                     onSelect = { target = ReviewTargetKind.CUSTOM },
                 )
@@ -2849,7 +3756,7 @@ private fun ReviewDialog(
                         onValueChange = { targetValue = it },
                         modifier = Modifier.fillMaxWidth(),
                         label = {
-                            Text(if (target == ReviewTargetKind.BASE_BRANCH) "Base branch" else "Instructions")
+        Text(if (target == ReviewTargetKind.BASE_BRANCH) "基准分支" else "说明")
                         },
                         minLines = if (target == ReviewTargetKind.CUSTOM) 2 else 1,
                         maxLines = 4,
@@ -2861,9 +3768,9 @@ private fun ReviewDialog(
             TextButton(
                 onClick = { onStart(target, targetValue) },
                 enabled = target == ReviewTargetKind.UNCOMMITTED_CHANGES || targetValue.isNotBlank(),
-            ) { Text("Start review") }
+        ) { Text("开始审查") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -2888,17 +3795,17 @@ private fun FeedbackDialog(
     onSubmit: (String, String) -> Unit,
 ) {
     val classifications = listOf(
-        "bug" to "Bug",
-        "bad" to "Result was wrong",
-        "good" to "Result was helpful",
-        "other" to "Other",
+        "bug" to "程序缺陷",
+        "bad" to "结果有误",
+        "good" to "结果有帮助",
+        "other" to "其他",
     )
     var classification by remember { mutableStateOf("bug") }
     var reason by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.ErrorOutline, contentDescription = null) },
-        title = { Text("Send feedback") },
+        title = { Text("发送反馈") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 classifications.forEach { (value, label) ->
@@ -2922,7 +3829,7 @@ private fun FeedbackDialog(
                     value = reason,
                     onValueChange = { reason = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Details") },
+                    label = { Text("详细说明") },
                     minLines = 3,
                     maxLines = 6,
                 )
@@ -2934,10 +3841,10 @@ private fun FeedbackDialog(
         },
         confirmButton = {
             Button(onClick = { onSubmit(classification, reason) }, enabled = !isSubmitting) {
-                Text("Send")
+                Text("发送")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -2950,20 +3857,20 @@ private fun McpStatusDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("MCP servers") },
+        title = { Text("MCP 服务器") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 when {
                     state.isMcpStatusLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("Loading remote MCP status…")
+                        Text("正在加载远程 MCP 状态…")
                     }
                     !state.mcpStatusError.isNullOrBlank() -> Text(
                         state.mcpStatusError,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    state.mcpServers.isEmpty() -> Text("No MCP servers configured")
+                    state.mcpServers.isEmpty() -> Text("未配置 MCP 服务器")
                     else -> state.mcpServers.forEachIndexed { index, server ->
                         if (index > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2972,7 +3879,7 @@ private fun McpStatusDialog(
                             Column(Modifier.weight(1f)) {
                                 Text(server.name, style = MaterialTheme.typography.labelLarge)
                                 Text(
-                                    "${server.toolCount} tools · ${server.resourceCount} resources",
+                                    "${server.toolCount} 个工具 · ${server.resourceCount} 个资源",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2984,7 +3891,7 @@ private fun McpStatusDialog(
                                 ) {
                                     Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Sign in")
+                                    Text("登录")
                                 }
                             } else {
                                 Text(
@@ -2999,13 +3906,13 @@ private fun McpStatusDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
         },
         dismissButton = {
             TextButton(onClick = onRefresh, enabled = !state.isMcpStatusLoading && !state.isMcpLoginStarting) {
                 Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("Reload")
+                Text("刷新")
             }
         },
     )
@@ -3028,23 +3935,14 @@ private fun ArchivedTasksDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Archived tasks") },
+        title = { Text("已归档任务") },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                OutlinedTextField(
+                CompactSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
+                    placeholder = "搜索已归档任务",
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search archived tasks") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
                 )
                 Spacer(Modifier.height(10.dp))
                 when {
@@ -3054,7 +3952,7 @@ private fun ArchivedTasksDialog(
                     ) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("Loading archived tasks…")
+                        Text("正在加载已归档任务…")
                     }
                     !state.archivedThreadsError.isNullOrBlank() -> Text(
                         state.archivedThreadsError,
@@ -3062,7 +3960,7 @@ private fun ArchivedTasksDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                     filteredThreads.isEmpty() -> Text(
-                        if (searchQuery.isBlank()) "No archived tasks" else "No matching archived tasks",
+                        if (searchQuery.isBlank()) "无已归档任务" else "无匹配的已归档任务",
                         modifier = Modifier.padding(vertical = 16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3092,12 +3990,12 @@ private fun ArchivedTasksDialog(
                                     )
                                 }
                                 IconButton(onClick = { onUnarchive(thread) }) {
-                                    Icon(Icons.Outlined.Unarchive, contentDescription = "Restore task")
+                                    Icon(Icons.Outlined.Unarchive, contentDescription = "恢复任务")
                                 }
                                 IconButton(onClick = { onDelete(thread) }) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete task permanently",
+                                        contentDescription = "永久删除任务",
                                         tint = MaterialTheme.colorScheme.error,
                                     )
                                 }
@@ -3108,12 +4006,12 @@ private fun ArchivedTasksDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
         dismissButton = {
             TextButton(onClick = onRefresh, enabled = !state.isArchivedThreadsLoading) {
                 Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("Refresh")
+                Text("刷新")
             }
         },
     )
@@ -3128,16 +4026,16 @@ private fun DeleteArchivedThreadDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
-        title = { Text("Delete task permanently?") },
-        text = { Text("${thread.title}\n\nThis removes the remote Codex history and cannot be undone.") },
+        title = { Text("永久删除任务？") },
+        text = { Text("${thread.title}\n\n将删除远程 Codex 历史记录，且无法撤销。") },
         confirmButton = {
             Button(onClick = onDelete) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Delete")
+                Text("删除")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -3151,28 +4049,28 @@ private fun RemoteStatusDialog(state: AppUiState, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Remote status") },
+        title = { Text("远程状态") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                StatusLine("Task ID", state.selectedThreadId ?: "New task", monospace = true)
-                StatusLine("Codex", state.remoteServer?.codexVersion?.ifBlank { "Unknown" } ?: "Unknown")
-                StatusLine("Model", state.selectedModel ?: "Unknown")
+                StatusLine("任务 ID", state.selectedThreadId ?: "新任务", monospace = true)
+                StatusLine("Codex", state.remoteServer?.codexVersion?.ifBlank { "未知" } ?: "未知")
+                StatusLine("模型", state.selectedModel ?: "未知")
                 StatusLine(
-                    "Context",
+                    "上下文",
                     contextPercent?.let { "${it.toInt().coerceIn(0, 100)}% · ${usage?.totalTokens ?: 0} tokens" }
-                        ?: "Waiting for usage data",
+                        ?: "等待用量数据",
                 )
                 if (state.isStatusLoading) {
                     Spacer(Modifier.height(12.dp))
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
                     state.rateLimits?.let { limits ->
-                        limits.planType?.let { StatusLine("Plan", it) }
-                        limits.primary?.let { StatusLine("Primary limit", it.displayRateLimit()) }
-                        limits.secondary?.let { StatusLine("Secondary limit", it.displayRateLimit()) }
+                        limits.planType?.let { StatusLine("套餐", it) }
+                        limits.primary?.let { StatusLine("主限额", it.displayRateLimit()) }
+                        limits.secondary?.let { StatusLine("次限额", it.displayRateLimit()) }
                         when {
-                            limits.creditsUnlimited -> StatusLine("Credits", "Unlimited")
-                            !limits.creditsBalance.isNullOrBlank() -> StatusLine("Credits", limits.creditsBalance)
+                            limits.creditsUnlimited -> StatusLine("额度", "不限量")
+                            !limits.creditsBalance.isNullOrBlank() -> StatusLine("额度", limits.creditsBalance)
                         }
                     }
                     state.statusError?.let {
@@ -3182,7 +4080,7 @@ private fun RemoteStatusDialog(state: AppUiState, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
 
@@ -3206,19 +4104,19 @@ private fun StatusLine(label: String, value: String, monospace: Boolean = false)
 }
 
 private fun String.displayMcpAuthStatus(): String = when (this) {
-    "notLoggedIn" -> "Not authenticated"
-    "bearerToken" -> "API key"
+    "notLoggedIn" -> "未认证"
+    "bearerToken" -> "API 密钥"
     "oAuth" -> "OAuth"
-    "unsupported" -> "No auth"
-    else -> ifBlank { "Unknown" }
+    "unsupported" -> "无认证"
+    else -> ifBlank { "未知" }
 }
 
 private fun com.codex.remote.domain.RateLimitWindowSnapshot.displayRateLimit(): String {
     val reset = resetsAt?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it * 1000)) }
     return buildString {
-        append("${usedPercent.toInt().coerceIn(0, 100)}% used")
-        if (windowDurationMinutes != null) append(" · ${windowDurationMinutes} min")
-        if (reset != null) append(" · resets $reset")
+        append("已用 ${usedPercent.toInt().coerceIn(0, 100)}%")
+        if (windowDurationMinutes != null) append(" · ${windowDurationMinutes} 分钟")
+        if (reset != null) append(" · $reset 重置")
     }
 }
 
@@ -3231,12 +4129,12 @@ private fun ThreadGoalStatus.goalStatusColor(): Color = when (this) {
 }
 
 private fun ThreadGoalStatus.displayGoalStatus(): String = when (this) {
-    ThreadGoalStatus.ACTIVE -> "Active"
-    ThreadGoalStatus.PAUSED -> "Paused"
-    ThreadGoalStatus.BLOCKED -> "Blocked"
-    ThreadGoalStatus.USAGE_LIMITED -> "Usage limited"
-    ThreadGoalStatus.BUDGET_LIMITED -> "Budget limited"
-    ThreadGoalStatus.COMPLETE -> "Complete"
+    ThreadGoalStatus.ACTIVE -> "进行中"
+    ThreadGoalStatus.PAUSED -> "已暂停"
+    ThreadGoalStatus.BLOCKED -> "受阻"
+    ThreadGoalStatus.USAGE_LIMITED -> "用量受限"
+    ThreadGoalStatus.BUDGET_LIMITED -> "预算受限"
+    ThreadGoalStatus.COMPLETE -> "已完成"
 }
 
 private val builtInPermissionProfiles = setOf(":workspace", ":danger-full-access", ":read-only")
@@ -3297,12 +4195,14 @@ private fun PermissionDropdown(
             selected = selectedMode == PermissionMode.AUTO_REVIEW,
             onClick = { onSetPermissionMode(PermissionMode.AUTO_REVIEW) },
         )
-        PermissionDropdownItem(
-            title = "完全访问",
-            description = "无需询问即可访问远端工作区和网络",
-            selected = selectedMode == PermissionMode.FULL_ACCESS,
-            onClick = { onSetPermissionMode(PermissionMode.FULL_ACCESS) },
-        )
+        if (state.permissionProfiles.allowsFullAccessPermission()) {
+            PermissionDropdownItem(
+                title = "完全访问",
+                description = "无需询问即可访问远端工作区和网络",
+                selected = selectedMode == PermissionMode.FULL_ACCESS,
+                onClick = { onSetPermissionMode(PermissionMode.FULL_ACCESS) },
+            )
+        }
         PermissionDropdownItem(
             title = "只读",
             description = "允许读取，但不允许修改远端文件",
@@ -3441,7 +4341,7 @@ private fun ModelSettingsDropdown(
                         DropdownMenuItem(
                             text = {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Fast", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                    Text("Fast 模式", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                                     Text(
                                         if (state.selectedServiceTier == fastTier.id) "开启" else "关闭",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -3624,7 +4524,13 @@ private fun CompactComposerMenuButton(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     showChevron: Boolean = true,
+    labelColor: Color? = null,
 ) {
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        labelColor != null -> labelColor
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Row(
         modifier = modifier.height(32.dp)
             .clip(RoundedCornerShape(5.dp))
@@ -3633,20 +4539,30 @@ private fun CompactComposerMenuButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leadingIcon?.let {
-            Icon(it, contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(
+                it,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = contentColor,
+            )
             Spacer(Modifier.width(5.dp))
         }
         Text(
             label,
             modifier = Modifier.widthIn(max = maxLabelWidth),
             style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (showChevron) {
             Spacer(Modifier.width(2.dp))
-            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(
+                Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = contentColor,
+            )
         }
     }
 }
@@ -3711,25 +4627,25 @@ private data class ComposerMentionOption(
 )
 
 internal fun desktopSlashCommands(hasThread: Boolean): List<SlashCommand> = buildList {
-    add(SlashCommand("model", "Choose the model for this task", Icons.Outlined.SmartToy, SlashCommandAction.MODEL))
-    add(SlashCommand("reasoning", "Set reasoning effort", Icons.Outlined.Psychology, SlashCommandAction.REASONING))
-    add(SlashCommand("plan", "Switch this task to Plan mode", Icons.Outlined.Flag, SlashCommandAction.PLAN_MODE))
-    add(SlashCommand("permissions", "Change approval behavior", Icons.Outlined.Tune, SlashCommandAction.PERMISSIONS))
-    add(SlashCommand("skills", "Mention a remote skill", Icons.Outlined.Psychology, SlashCommandAction.SKILLS))
-    add(SlashCommand("plugins", "Mention an installed remote plugin", Icons.Outlined.Extension, SlashCommandAction.PLUGINS))
-    add(SlashCommand("goal", "Set the next message as this task's goal", Icons.Outlined.Flag, SlashCommandAction.GOAL))
-    add(SlashCommand("init", "Create AGENTS.md instructions for this project", Icons.Outlined.Description, SlashCommandAction.INIT))
-    add(SlashCommand("mcp", "Show remote MCP server status", Icons.Outlined.Hub, SlashCommandAction.MCP))
-    add(SlashCommand("feedback", "Send feedback about this task", Icons.Outlined.ErrorOutline, SlashCommandAction.FEEDBACK))
-    add(SlashCommand("compact", "Compact this task's context", Icons.Outlined.Description, SlashCommandAction.COMPACT))
+    add(SlashCommand("model", "选择此任务的模型", Icons.Outlined.SmartToy, SlashCommandAction.MODEL))
+    add(SlashCommand("reasoning", "设置推理强度", Icons.Outlined.Psychology, SlashCommandAction.REASONING))
+    add(SlashCommand("plan", "将此任务切换到计划模式", Icons.Outlined.Flag, SlashCommandAction.PLAN_MODE))
+    add(SlashCommand("permissions", "更改审批行为", Icons.Outlined.Tune, SlashCommandAction.PERMISSIONS))
+    add(SlashCommand("skills", "提及远程技能", Icons.Outlined.Psychology, SlashCommandAction.SKILLS))
+    add(SlashCommand("plugins", "提及已安装的远程插件", Icons.Outlined.Extension, SlashCommandAction.PLUGINS))
+    add(SlashCommand("goal", "将下一条消息设为此任务的目标", Icons.Outlined.Flag, SlashCommandAction.GOAL))
+    add(SlashCommand("init", "为此项目创建 AGENTS.md 说明", Icons.Outlined.Description, SlashCommandAction.INIT))
+    add(SlashCommand("mcp", "显示远程 MCP 服务器状态", Icons.Outlined.Hub, SlashCommandAction.MCP))
+    add(SlashCommand("feedback", "发送关于此任务的反馈", Icons.Outlined.ErrorOutline, SlashCommandAction.FEEDBACK))
+    add(SlashCommand("compact", "压缩此任务的上下文", Icons.Outlined.Description, SlashCommandAction.COMPACT))
     if (hasThread) {
-        add(SlashCommand("rename", "Rename the current task", Icons.Outlined.Edit, SlashCommandAction.RENAME))
-        add(SlashCommand("archive", "Archive the current task", Icons.Outlined.Archive, SlashCommandAction.ARCHIVE))
-        add(SlashCommand("fork", "Continue in a new task", Icons.AutoMirrored.Outlined.CallSplit, SlashCommandAction.FORK))
-        add(SlashCommand("review-mode", "Review uncommitted changes or another target", Icons.Outlined.Code, SlashCommandAction.REVIEW))
+        add(SlashCommand("rename", "重命名当前任务", Icons.Outlined.Edit, SlashCommandAction.RENAME))
+        add(SlashCommand("archive", "归档当前任务", Icons.Outlined.Archive, SlashCommandAction.ARCHIVE))
+        add(SlashCommand("fork", "在新任务中继续", Icons.AutoMirrored.Outlined.CallSplit, SlashCommandAction.FORK))
+        add(SlashCommand("review-mode", "审查未提交的变更或其他目标", Icons.Outlined.Code, SlashCommandAction.REVIEW))
     }
-    add(SlashCommand("new", "Start a new task in this project", Icons.Outlined.Add, SlashCommandAction.NEW_TASK))
-    add(SlashCommand("status", "Show remote Codex connection status", Icons.Outlined.Computer, SlashCommandAction.STATUS))
+    add(SlashCommand("new", "在此项目中新建任务", Icons.Outlined.Add, SlashCommandAction.NEW_TASK))
+    add(SlashCommand("status", "显示远程 Codex 连接状态", Icons.Outlined.Computer, SlashCommandAction.STATUS))
 }
 
 @Composable
@@ -3755,7 +4671,7 @@ private fun ComposerSuggestionPopup(
             contentPadding = PaddingValues(vertical = 6.dp),
         ) {
             if (triggerKind == ComposerTriggerKind.SLASH_COMMAND) {
-                if (slashCommands.isEmpty()) item { ComposerPopupMessage("No commands found") }
+                if (slashCommands.isEmpty()) item { ComposerPopupMessage("未找到命令") }
                 items(slashCommands, key = { "slash-${it.name}" }) { command ->
                     ComposerPopupRow(
                         icon = command.icon,
@@ -3768,9 +4684,9 @@ private fun ComposerSuggestionPopup(
                 item {
                     Text(
                         when (mentionKindFilter) {
-                            ComposerMentionKind.SKILL -> "SKILLS"
-                            ComposerMentionKind.PLUGIN -> "PLUGINS"
-                            null -> "SKILLS & PLUGINS"
+                            ComposerMentionKind.SKILL -> "技能"
+                            ComposerMentionKind.PLUGIN -> "插件"
+                            null -> "技能与插件"
                         },
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium,
@@ -3791,9 +4707,9 @@ private fun ComposerSuggestionPopup(
                     item {
                         ComposerPopupMessage(
                             when {
-                                loading -> "Loading from remote Codex…"
+                                loading -> "正在从远程 Codex 加载…"
                                 !error.isNullOrBlank() -> error
-                                else -> "No matching remote skills or installed plugins"
+                                else -> "无匹配的远程技能或已安装插件"
                             },
                         )
                     }
@@ -3853,7 +4769,7 @@ private fun RemoteAuthenticationState(
         ) {
             Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(34.dp))
             Spacer(Modifier.height(16.dp))
-            Text("Sign in to remote Codex", style = MaterialTheme.typography.titleLarge)
+            Text("登录远程 Codex", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(6.dp))
             Text(
                 "SSH 已连接，但远端 Codex 没有可用账号。登录会发生在远端主机，完成后会自动加载模型。",
@@ -3866,7 +4782,7 @@ private fun RemoteAuthenticationState(
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(if (loading) "Starting sign-in" else "Sign in with ChatGPT")
+                Text(if (loading) "正在启动登录" else "使用 ChatGPT 登录")
             }
         }
     }
@@ -3891,7 +4807,7 @@ private fun ConnectionState(
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (action != null) {
                 Spacer(Modifier.height(18.dp))
-                OutlinedButton(onClick = action) { Text("Connections") }
+                OutlinedButton(onClick = action) { Text("连接列表") }
             }
         }
     }
@@ -3945,7 +4861,7 @@ private fun ApprovalDialog(
                         OutlinedTextField(
                             value = answers[question.id].orEmpty(),
                             onValueChange = { answers[question.id] = it },
-                            label = { Text("Response") },
+                            label = { Text("回复") },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -3962,14 +4878,14 @@ private fun ApprovalDialog(
             Button(onClick = {
                 onDecision("accept", answers.mapValues { listOf(it.value) })
             }, enabled = approval.kind != ApprovalKind.USER_INPUT || answers.values.all { it.isNotBlank() }) {
-                Text(if (approval.kind == ApprovalKind.USER_INPUT) "Send" else "Allow once")
+                Text(if (approval.kind == ApprovalKind.USER_INPUT) "发送" else "允许一次")
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onDecision("decline", emptyMap()) }) { Text("Deny") }
+                TextButton(onClick = { onDecision("decline", emptyMap()) }) { Text("拒绝") }
                 if (approval.kind == ApprovalKind.COMMAND || approval.kind == ApprovalKind.FILE_CHANGE) {
-                    TextButton(onClick = { onDecision("acceptForSession", emptyMap()) }) { Text("Allow session") }
+                    TextButton(onClick = { onDecision("acceptForSession", emptyMap()) }) { Text("本会话内允许") }
                 }
             }
         },
@@ -3986,20 +4902,20 @@ private fun RenameThreadDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-        title = { Text("Rename task") },
+        title = { Text("重命名任务") },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Task name") },
+                label = { Text("任务名称") },
             )
         },
         confirmButton = {
-            Button(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank()) { Text("Save") }
+            Button(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank()) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -4012,12 +4928,12 @@ private fun ArchiveThreadDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
-        title = { Text("Archive task?") },
+        title = { Text("归档任务？") },
         text = {
-            Text("${thread.title} will be removed from Projects. Its remote Codex history is preserved in the archive.")
+            Text("${thread.title} 将从项目列表移除，其远程 Codex 历史会保留在归档中。")
         },
-        confirmButton = { Button(onClick = onArchive) { Text("Archive") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { Button(onClick = onArchive) { Text("归档") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -4030,7 +4946,7 @@ private fun RemoteDeviceLoginDialog(
     AlertDialog(
         onDismissRequest = onCancel,
         icon = { Icon(Icons.Outlined.Key, contentDescription = null) },
-        title = { Text("Sign in to remote Codex") },
+        title = { Text("登录远程 Codex") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("在浏览器中打开登录页并输入设备码。完成后此窗口会自动关闭。")
@@ -4052,8 +4968,8 @@ private fun RemoteDeviceLoginDialog(
                 }
             }
         },
-        confirmButton = { Button(onClick = onOpen) { Text("Open sign-in page") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+        confirmButton = { Button(onClick = onOpen) { Text("打开登录页面") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
     )
 }
 
@@ -4067,7 +4983,7 @@ private fun HostKeyConfirmationDialog(
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Outlined.Key, contentDescription = null) },
-        title = { Text("Verify SSH host") },
+        title = { Text("验证 SSH 主机") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(host, style = MaterialTheme.typography.titleMedium)
@@ -4083,8 +4999,8 @@ private fun HostKeyConfirmationDialog(
                 )
             }
         },
-        confirmButton = { Button(onClick = onTrust) { Text("Trust & connect") } },
-        dismissButton = { TextButton(onClick = onReject) { Text("Cancel") } },
+        confirmButton = { Button(onClick = onTrust) { Text("信任并连接") } },
+        dismissButton = { TextButton(onClick = onReject) { Text("取消") } },
     )
 }
 
@@ -4110,7 +5026,7 @@ private fun String.displayEffort(): String = when (lowercase()) {
 private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerImageAttachment {
     val resolver = context.contentResolver
     val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("image/") }
-        ?: throw IllegalArgumentException("Only image attachments are supported")
+        ?: throw IllegalArgumentException("仅支持图片附件")
     var displayName = "image"
     var declaredSize: Long? = null
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -4122,11 +5038,11 @@ private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerIma
         }
     }
     if (declaredSize != null && declaredSize!! > MAX_COMPOSER_IMAGE_BYTES) {
-        throw IllegalArgumentException("Image must be 20 MB or smaller")
+        throw IllegalArgumentException("图片不能超过 20 MB")
     }
     val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IllegalArgumentException("Unable to read selected image")
-    if (bytes.size > MAX_COMPOSER_IMAGE_BYTES) throw IllegalArgumentException("Image must be 20 MB or smaller")
+        ?: throw IllegalArgumentException("无法读取所选图片")
+    if (bytes.size > MAX_COMPOSER_IMAGE_BYTES) throw IllegalArgumentException("图片不能超过 20 MB")
     return ComposerImageAttachment(
         displayName = displayName,
         mimeType = mimeType,

@@ -1,8 +1,18 @@
 package com.codex.remote.ui.screens
 
+import com.codex.remote.remoteAssetCacheName
+import com.codex.remote.projectFolderNameError
 import com.codex.remote.domain.PermissionMode
+import com.codex.remote.domain.AppFontSettings
+import com.codex.remote.domain.AppUiState
+import com.codex.remote.domain.DataSaverMode
+import com.codex.remote.domain.RemotePermissionProfile
+import com.codex.remote.domain.RemoteThread
 import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
+import com.codex.remote.domain.allowsFullAccessPermission
+import com.codex.remote.domain.withoutArchivedThreads
+import com.codex.remote.domain.isDataSaverActive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,6 +80,96 @@ val block = "${'$'}stillRaw${'$'}"
         assertEquals(PermissionMode.FULL_ACCESS, permissionModeFor(":danger-full-access", "never", "user"))
         assertEquals(PermissionMode.READ_ONLY, permissionModeFor(":read-only", "on-request", "user"))
         assertNull(permissionModeFor("team-policy", "on-request", "user"))
+    }
+
+    @Test
+    fun fullAccessVisibilityFollowsRemotePermissionProfile() {
+        assertTrue(emptyList<RemotePermissionProfile>().allowsFullAccessPermission())
+        assertTrue(
+            listOf(RemotePermissionProfile(":danger-full-access", "", allowed = true))
+                .allowsFullAccessPermission(),
+        )
+        assertFalse(
+            listOf(RemotePermissionProfile(":danger-full-access", "", allowed = false))
+                .allowsFullAccessPermission(),
+        )
+    }
+
+    @Test
+    fun fontSettingsClampToSupportedRange() {
+        val normalized = AppFontSettings(
+            interfaceScale = 0.1f,
+            threadListScale = 2f,
+            conversationScale = 1.23f,
+            composerScale = 0.9f,
+        ).normalized()
+
+        assertEquals(AppFontSettings.MIN_SCALE, normalized.interfaceScale)
+        assertEquals(AppFontSettings.MAX_SCALE, normalized.threadListScale)
+        assertEquals(1.23f, normalized.conversationScale)
+        assertEquals(0.9f, normalized.composerScale)
+    }
+
+    @Test
+    fun archivedThreadsAreRemovedFromRefreshedActiveLists() {
+        val active = listOf(
+            RemoteThread("active", "Active", "/work", 2, "idle"),
+            RemoteThread("archived", "Archived", "/work", 1, "idle"),
+        )
+        val archived = listOf(RemoteThread("archived", "Archived", "/work", 1, "idle"))
+
+        assertEquals(
+            listOf("active"),
+            active.withoutArchivedThreads(archived).map { it.id },
+        )
+    }
+
+    @Test
+    fun genericRunCodeTitlesAreHiddenInCommandBody() {
+        assertTrue(isGenericCommandTitle("运行了一段代码"))
+        assertTrue(isGenericCommandTitle("Run code"))
+        assertFalse(isGenericCommandTitle("pwd"))
+        assertEquals("$ pwd\n\n/Volumes/codexhub", commandBodyForDisplay("pwd", "/Volumes/codexhub\n"))
+        assertEquals("/Volumes/codexhub", commandBodyForDisplay("Run code", "/Volumes/codexhub"))
+    }
+
+    @Test
+    fun remoteAssetCacheKeepsOriginalFilename() {
+        assertEquals("remote-asset-test.txt", remoteAssetCacheName("/Volumes/codexhub/remote-asset-test.txt"))
+        assertEquals("shot_one.png", remoteAssetCacheName("/Volumes/codexhub/shot one.png"))
+    }
+
+    @Test
+    fun projectFolderNamesRejectPathSeparatorsAndHiddenNames() {
+        assertNull(projectFolderNameError("我的项目 2026"))
+        assertEquals("请输入文件夹名称", projectFolderNameError("   "))
+        assertEquals("文件夹名称不能是 . 或 ..", projectFolderNameError(".."))
+        assertEquals("文件夹名称不能以 . 开头", projectFolderNameError(".hidden"))
+        assertTrue(projectFolderNameError("bad/name")?.contains("不能包含") == true)
+        assertTrue(projectFolderNameError("bad\\name")?.contains("不能包含") == true)
+    }
+
+    @Test
+    fun dataSaverOnlyActivatesForTheSelectedNetworkMode() {
+        assertFalse(AppUiState(dataSaverMode = DataSaverMode.OFF).isDataSaverActive)
+        assertFalse(
+            AppUiState(
+                dataSaverMode = DataSaverMode.CELLULAR,
+                isMeteredNetwork = false,
+            ).isDataSaverActive,
+        )
+        assertTrue(
+            AppUiState(
+                dataSaverMode = DataSaverMode.CELLULAR,
+                isMeteredNetwork = true,
+            ).isDataSaverActive,
+        )
+        assertTrue(
+            AppUiState(
+                dataSaverMode = DataSaverMode.ALWAYS,
+                isMeteredNetwork = false,
+            ).isDataSaverActive,
+        )
     }
 
     @Test

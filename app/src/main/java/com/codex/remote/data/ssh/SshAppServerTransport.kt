@@ -6,6 +6,8 @@ import com.codex.remote.domain.ConnectionSecrets
 import com.codex.remote.domain.RemotePlatform
 import com.codex.remote.domain.SavedConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.DefaultSecurityProviderConfig
@@ -16,6 +18,7 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
@@ -33,6 +36,12 @@ class UnknownHostKeyException(val fingerprint: String) :
 
 class RemoteCodexUnavailableException(message: String) : IllegalStateException(message)
 
+class RemoteFileTooLargeException(maxBytes: Long) :
+    IllegalStateException("远端文件超过 ${maxBytes / (1024 * 1024)} MB 上限")
+
+class RemotePathAlreadyExistsException(path: String) :
+    IllegalStateException("远端文件夹已存在：$path")
+
 class ActiveSshTransport internal constructor(
     private val ssh: SSHClient,
     private val session: Session,
@@ -41,9 +50,60 @@ class ActiveSshTransport internal constructor(
     val remotePlatform: RemotePlatform,
     val codexVersion: String,
 ) : Closeable {
+    private val fileTransferMutex = Mutex()
     val reader: BufferedReader = BufferedReader(InputStreamReader(command.inputStream, Charsets.UTF_8))
     val writer: BufferedWriter = BufferedWriter(OutputStreamWriter(command.outputStream, Charsets.UTF_8))
     val errorReader: BufferedReader = BufferedReader(InputStreamReader(command.errorStream, Charsets.UTF_8))
+
+    suspend fun createDirectory(path: String) = withContext(Dispatchers.IO) {
+        fileTransferMutex.withLock {
+            val sftp = ssh.newSFTPClient()
+            try {
+                if (sftp.statExistence(path) != null) throw RemotePathAlreadyExistsException(path)
+                sftp.mkdir(path)
+            } finally {
+                runCatching { sftp.close() }
+            }
+        }
+    }
+
+    suspend fun downloadFile(path: String, destination: File, maxBytes: Long) = withContext(Dispatchers.IO) {
+        fileTransferMutex.withLock {
+            destination.parentFile?.mkdirs()
+            val temporary = File(destination.parentFile, "${destination.name}.part")
+            val sftp = ssh.newSFTPClient()
+            try {
+                sftp.open(path).use { remoteFile ->
+                    val size = remoteFile.length()
+                    if (size > maxBytes) throw RemoteFileTooLargeException(maxBytes)
+                    FileOutputStream(temporary).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var offset = 0L
+                        while (true) {
+                            val read = remoteFile.read(offset, buffer, 0, buffer.size)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            offset += read
+                            if (offset > maxBytes) throw RemoteFileTooLargeException(maxBytes)
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                if (temporary.exists()) {
+                    if (destination.exists()) destination.delete()
+                    if (!temporary.renameTo(destination)) {
+                        temporary.copyTo(destination, overwrite = true)
+                        temporary.delete()
+                    }
+                }
+            } catch (error: Throwable) {
+                temporary.delete()
+                throw error
+            } finally {
+                runCatching { sftp.close() }
+            }
+        }
+    }
 
     override fun close() {
         runCatching { writer.close() }
@@ -55,6 +115,24 @@ class ActiveSshTransport internal constructor(
 }
 
 class SshAppServerTransportFactory(private val context: Context) {
+    suspend fun probe(
+        connection: SavedConnection,
+        secrets: ConnectionSecrets,
+    ) = withContext(Dispatchers.IO) {
+        val ssh = authenticatedClient(
+            connection = connection,
+            secrets = secrets,
+            onFingerprint = {},
+            connectTimeoutMillis = 4_000,
+            readTimeoutMillis = 5_000,
+        )
+        try {
+        } finally {
+            runCatching { ssh.disconnect() }
+            runCatching { ssh.close() }
+        }
+    }
+
     suspend fun open(
         connection: SavedConnection,
         secrets: ConnectionSecrets,
@@ -90,13 +168,16 @@ class SshAppServerTransportFactory(private val context: Context) {
     private fun authenticatedClient(
         connection: SavedConnection,
         secrets: ConnectionSecrets,
+        connectTimeoutMillis: Int = 15_000,
+        readTimeoutMillis: Int = 30_000,
         onFingerprint: (String) -> Unit,
     ): SSHClient {
         val ssh = SSHClient(androidCompatibleSshConfig())
         var unknownFingerprint: String? = null
         var changedFingerprint: String? = null
-        ssh.connectTimeout = 15_000
-        ssh.timeout = 30_000
+        ssh.connectTimeout = connectTimeoutMillis
+        ssh.timeout = readTimeoutMillis
+        ssh.connection.keepAlive.keepAliveInterval = 15
         ssh.addHostKeyVerifier(object : HostKeyVerifier {
             override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
                 val actual = sha256Fingerprint(key)

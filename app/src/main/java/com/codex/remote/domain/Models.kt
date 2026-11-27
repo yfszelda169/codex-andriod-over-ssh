@@ -78,6 +78,14 @@ data class RemoteThread(
     val isPinned: Boolean = false,
 )
 
+internal fun List<RemoteThread>.withoutArchivedThreads(
+    archivedThreads: List<RemoteThread>,
+): List<RemoteThread> {
+    if (archivedThreads.isEmpty()) return this
+    val archivedIds = archivedThreads.mapTo(HashSet()) { it.id }
+    return filterNot { it.id in archivedIds }
+}
+
 data class RemoteProject(
     val id: String,
     val name: String,
@@ -157,7 +165,7 @@ private fun remoteProjectIdentity(path: String): String {
 }
 
 private fun remoteProjectName(path: String): String {
-    if (path.isEmpty()) return "Unknown workspace"
+    if (path.isEmpty()) return "未知工作区"
     if (path == "/" || (path.length == 3 && path[1] == ':')) return path
     val separator = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\'))
     return path.substring(separator + 1).ifBlank { path }
@@ -199,6 +207,9 @@ data class RemotePermissionProfile(
     val description: String,
     val allowed: Boolean,
 )
+
+fun List<RemotePermissionProfile>.allowsFullAccessPermission(): Boolean =
+    firstOrNull { it.id == ":danger-full-access" }?.allowed ?: true
 
 data class RemoteThreadSettingsSnapshot(
     val model: String?,
@@ -307,6 +318,25 @@ data class RemoteThreadTokenUsage(
     val modelContextWindow: Long?,
 )
 
+data class AppFontSettings(
+    val interfaceScale: Float = 1f,
+    val threadListScale: Float = 1f,
+    val conversationScale: Float = 1f,
+    val composerScale: Float = 1f,
+) {
+    fun normalized(): AppFontSettings = copy(
+        interfaceScale = interfaceScale.coerceIn(MIN_SCALE, MAX_SCALE),
+        threadListScale = threadListScale.coerceIn(MIN_SCALE, MAX_SCALE),
+        conversationScale = conversationScale.coerceIn(MIN_SCALE, MAX_SCALE),
+        composerScale = composerScale.coerceIn(MIN_SCALE, MAX_SCALE),
+    )
+
+    companion object {
+        const val MIN_SCALE = 0.75f
+        const val MAX_SCALE = 1.5f
+    }
+}
+
 enum class ThreadGoalStatus {
     ACTIVE,
     PAUSED,
@@ -361,6 +391,8 @@ enum class ApprovalKind { COMMAND, FILE_CHANGE, PERMISSION, USER_INPUT, UNKNOWN 
 
 enum class PermissionMode { ASK, AUTO_REVIEW, FULL_ACCESS, READ_ONLY }
 
+enum class DataSaverMode { OFF, CELLULAR, ALWAYS }
+
 data class ApprovalQuestion(
     val id: String,
     val header: String,
@@ -385,6 +417,8 @@ data class AppUiState(
     val activeConnection: SavedConnection? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMessage: String = "",
+    val startupFailure: Boolean = false,
+    val startupAttempt: Int = 0,
     val threads: List<RemoteThread> = emptyList(),
     val archivedThreads: List<RemoteThread> = emptyList(),
     val isArchivedThreadsLoading: Boolean = false,
@@ -396,6 +430,13 @@ data class AppUiState(
     val remoteDirectoryEntries: List<RemotePathEntry> = emptyList(),
     val isRemoteDirectoryLoading: Boolean = false,
     val remoteDirectoryError: String? = null,
+    val isProjectPickerOpen: Boolean = false,
+    val projectPickerPath: String? = null,
+    val projectPickerEntries: List<RemotePathEntry> = emptyList(),
+    val isProjectPickerLoading: Boolean = false,
+    val projectPickerError: String? = null,
+    val isProjectFolderCreating: Boolean = false,
+    val projectFolderCreateError: String? = null,
     val isComposerCatalogLoading: Boolean = false,
     val composerCatalogError: String? = null,
     val selectedProjectPath: String? = null,
@@ -404,6 +445,7 @@ data class AppUiState(
     val isGoalLoading: Boolean = false,
     val goalError: String? = null,
     val timeline: List<TimelineItem> = emptyList(),
+    val remoteAssets: Map<String, RemoteAssetState> = emptyMap(),
     val olderHistoryCursor: String? = null,
     val hasOlderHistory: Boolean = false,
     val isOlderHistoryLoading: Boolean = false,
@@ -440,11 +482,34 @@ data class AppUiState(
     val pendingHostKeyFingerprint: String? = null,
     val isRestoringLastConnection: Boolean = true,
     val showConnections: Boolean = false,
+    val showSettings: Boolean = false,
+    val projectRoot: String = "/Volumes/codexhub",
+    val isRootPickerOpen: Boolean = false,
+    val rootPickerPath: String? = null,
+    val rootPickerEntries: List<RemotePathEntry> = emptyList(),
+    val isRootPickerLoading: Boolean = false,
+    val rootPickerError: String? = null,
+    val showRemoteSettings: Boolean = false,
+    val fontSettings: AppFontSettings = AppFontSettings(),
+    val dataSaverMode: DataSaverMode = DataSaverMode.CELLULAR,
+    val isMeteredNetwork: Boolean = false,
+    val pinnedThreadIds: Set<String> = emptySet(),
+    val remoteConfig: RemoteConfigSnapshot? = null,
+    val isRemoteConfigLoading: Boolean = false,
+    val isRemoteConfigSaving: Boolean = false,
+    val remoteConfigError: String? = null,
     val showConnectionEditor: Boolean = false,
     val editingConnection: SavedConnection? = null,
     val isBusy: Boolean = false,
     val notice: String? = null,
 )
+
+val AppUiState.isDataSaverActive: Boolean
+    get() = when (dataSaverMode) {
+        DataSaverMode.OFF -> false
+        DataSaverMode.CELLULAR -> isMeteredNetwork
+        DataSaverMode.ALWAYS -> true
+    }
 
 internal fun AppUiState.withThreadRenamed(threadId: String, name: String): AppUiState {
     val renamed = threads.map { thread ->
@@ -493,3 +558,15 @@ internal fun mergeTimelineHistory(
         }
     }
 }
+
+data class RemoteConfigSnapshot(
+    val model: String = "",
+    val reasoningEffort: String? = null,
+    val approvalPolicy: String = "on-request",
+    val sandboxMode: String = "workspace-write",
+    val webSearch: Boolean? = null,
+    val memories: Boolean = false,
+    val mcpServers: Map<String, Boolean> = emptyMap(),
+    val plugins: Map<String, Boolean> = emptyMap(),
+    val projectCount: Int = 0,
+)

@@ -24,6 +24,7 @@ import com.codex.remote.domain.RemoteRateLimits
 import com.codex.remote.domain.RemoteServerInfo
 import com.codex.remote.domain.RemoteSkill
 import com.codex.remote.domain.RemoteThread
+import com.codex.remote.domain.RemoteConfigSnapshot
 import com.codex.remote.domain.RemoteThreadHistoryPage
 import com.codex.remote.domain.RemoteThreadSession
 import com.codex.remote.domain.RemoteThreadSettingsSnapshot
@@ -51,11 +52,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -64,6 +66,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.Closeable
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -129,16 +132,25 @@ class CodexRpcClient(
         )
     }
 
-    suspend fun listThreads(): List<RemoteThread> = listThreads(archived = false)
+    suspend fun listThreads(firstPageOnly: Boolean = false): List<RemoteThread> =
+        listThreads(archived = false, firstPageOnly = firstPageOnly)
 
-    suspend fun listArchivedThreads(): List<RemoteThread> = listThreads(archived = true)
+    suspend fun listArchivedThreads(firstPageOnly: Boolean = false): List<RemoteThread> =
+        listThreads(archived = true, firstPageOnly = firstPageOnly)
 
-    private suspend fun listThreads(archived: Boolean): List<RemoteThread> = collectAllThreadPages { cursor ->
-        val result = request("thread/list", threadListParams(cursor, archived))
-        ThreadPage(
-            threads = result.array("data").mapNotNull(::parseThread),
-            nextCursor = result.string("nextCursor"),
-        )
+    private suspend fun listThreads(archived: Boolean, firstPageOnly: Boolean): List<RemoteThread> {
+        if (firstPageOnly) {
+            return request("thread/list", threadListParams(cursor = null, archived = archived))
+                .array("data")
+                .mapNotNull(::parseThread)
+        }
+        return collectAllThreadPages { cursor ->
+            val result = request("thread/list", threadListParams(cursor, archived))
+            ThreadPage(
+                threads = result.array("data").mapNotNull(::parseThread),
+                nextCursor = result.string("nextCursor"),
+            )
+        }
     }
 
     suspend fun listModels(): List<RemoteModel> = collectAllModelPages { cursor ->
@@ -163,6 +175,14 @@ class CodexRpcClient(
                 isFile = entry.boolean("isFile"),
             )
         }
+    }
+
+    suspend fun downloadRemoteFile(path: String, destination: File, maxBytes: Long) {
+        transport.downloadFile(path, destination, maxBytes)
+    }
+
+    suspend fun createRemoteDirectory(path: String) {
+        transport.createDirectory(path)
     }
 
     suspend fun listCollaborationModes(): List<RemoteCollaborationMode> {
@@ -251,15 +271,6 @@ class CodexRpcClient(
 
     suspend fun deleteThread(threadId: String) {
         request("thread/delete", threadMutationParams(threadId))
-    }
-
-    suspend fun setThreadPinned(threadId: String, isPinned: Boolean): RemoteThread {
-        val result = request("thread/metadata/update", buildJsonObject {
-            put("threadId", threadId)
-            put("isPinned", isPinned)
-        })
-        return result["thread"]?.let(::parseThread)
-            ?: throw RpcException("thread/metadata/update did not return thread")
     }
 
     suspend fun compactThread(threadId: String) {
@@ -377,6 +388,63 @@ class CodexRpcClient(
         request("config/mcpServer/reload")
     }
 
+    suspend fun readRemoteConfig(cwd: String?): RemoteConfigSnapshot {
+        val result = request(
+            "config/read",
+            buildJsonObject {
+                if (!cwd.isNullOrBlank()) put("cwd", cwd)
+                put("includeLayers", false)
+            },
+        )
+        val config = result.obj("config") ?: throw RpcException("config/read 未返回 config")
+        val webSearch = (config["web_search"] as? JsonPrimitive)?.booleanOrNull
+        val mcpServers = buildMap {
+            config.obj("mcp_servers")?.forEach { (name, element) ->
+                val item = element as? JsonObject
+                put(name, item?.boolean("enabled") ?: true)
+            }
+        }
+        val plugins = buildMap {
+            config.obj("plugins")?.forEach { (id, element) ->
+                val item = element as? JsonObject
+                put(id, item?.boolean("enabled") ?: true)
+            }
+        }
+        return RemoteConfigSnapshot(
+            model = config.string("model").orEmpty(),
+            reasoningEffort = config.string("model_reasoning_effort"),
+            approvalPolicy = config.string("approval_policy") ?: "on-request",
+            sandboxMode = config.string("sandbox_mode") ?: "workspace-write",
+            webSearch = webSearch,
+            memories = config.obj("features")?.boolean("memories") ?: false,
+            mcpServers = mcpServers,
+            plugins = plugins,
+            projectCount = config.obj("projects")?.size ?: 0,
+        )
+    }
+
+    suspend fun writeRemoteConfig(edits: List<Pair<String, JsonElement>>) {
+        if (edits.isEmpty()) return
+        val payload = buildJsonArray {
+            edits.forEach { (keyPath, value) ->
+                add(
+                    buildJsonObject {
+                        put("keyPath", keyPath)
+                        put("mergeStrategy", "replace")
+                        put("value", value)
+                    },
+                )
+            }
+        }
+        request(
+            "config/batchWrite",
+            buildJsonObject {
+                put("edits", payload)
+                put("reloadUserConfig", true)
+            },
+        )
+    }
+
     suspend fun submitFeedback(classification: String, reason: String, threadId: String?): String {
         val result = request("feedback/upload", feedbackUploadParams(classification, reason, threadId))
         return result.string("threadId").orEmpty()
@@ -423,15 +491,26 @@ class CodexRpcClient(
         )
     }
 
-    suspend fun resumeThread(threadId: String, cwd: String): RemoteThreadSession = try {
-        resumeThreadPaginated(threadId, cwd)
+    suspend fun resumeThread(
+        threadId: String,
+        cwd: String,
+        historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+    ): RemoteThreadSession = try {
+        resumeThreadPaginated(threadId, cwd, historyPageSize)
     } catch (error: RpcException) {
         if (!error.isHistoryPaginationUnavailable()) throw error
         resumeThreadLegacy(threadId, cwd)
     }
 
-    private suspend fun resumeThreadPaginated(threadId: String, cwd: String): RemoteThreadSession {
-        val result = request("thread/resume", threadResumeParams(threadId, cwd, paginated = true))
+    private suspend fun resumeThreadPaginated(
+        threadId: String,
+        cwd: String,
+        historyPageSize: Int,
+    ): RemoteThreadSession {
+        val result = request(
+            "thread/resume",
+            threadResumeParams(threadId, cwd, paginated = true, historyPageSize = historyPageSize),
+        )
         val thread = result.obj("thread")
         val initialPage = result.obj("initialTurnsPage")
         if (initialPage != null) {
@@ -496,8 +575,15 @@ class CodexRpcClient(
         permissionProfile = result.obj("activePermissionProfile")?.string("id"),
     )
 
-    suspend fun loadOlderThreadHistory(threadId: String, cursor: String): RemoteThreadHistoryPage {
-        val result = request("thread/turns/list", threadTurnsListParams(threadId, cursor))
+    suspend fun loadOlderThreadHistory(
+        threadId: String,
+        cursor: String,
+        historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+    ): RemoteThreadHistoryPage {
+        val result = request(
+            "thread/turns/list",
+            threadTurnsListParams(threadId, cursor, historyPageSize),
+        )
         return RemoteThreadHistoryPage(
             timeline = parseTurnsTimeline(result.array("data")),
             nextCursor = checkedNextHistoryCursor(
@@ -795,8 +881,17 @@ class CodexRpcClient(
                 )
             }
             "warning", "guardianWarning", "deprecationNotice", "configWarning" -> {
-                val message = params.string("message") ?: params.obj("warning")?.string("message")
-                if (!message.isNullOrBlank()) _events.emit(AppServerEvent.Warning(message))
+                val message = params.string("message")
+                    ?: params.obj("warning")?.string("message")
+                    ?: params.string("summary")
+                if (!message.isNullOrBlank()) {
+                    val translated = if (message.contains("unrecognized configuration setting", ignoreCase = true)) {
+                        "远端 Codex 配置中有无法识别的设置项，已被忽略（不影响使用）。详情见远端 config.toml。"
+                    } else {
+                        message
+                    }
+                    _events.emit(AppServerEvent.Warning(translated))
+                }
             }
         }
     }
@@ -870,23 +965,28 @@ class CodexRpcClient(
             threadId: String,
             cwd: String,
             paginated: Boolean,
+            historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
         ): JsonObject = buildJsonObject {
             put("threadId", threadId)
             if (cwd.isNotBlank()) put("cwd", cwd)
             if (paginated) {
                 put("excludeTurns", true)
                 put("initialTurnsPage", buildJsonObject {
-                    put("limit", THREAD_HISTORY_PAGE_SIZE)
+                    put("limit", historyPageSize)
                     put("sortDirection", "desc")
                     put("itemsView", "full")
                 })
             }
         }
 
-        internal fun threadTurnsListParams(threadId: String, cursor: String): JsonObject = buildJsonObject {
+        internal fun threadTurnsListParams(
+            threadId: String,
+            cursor: String,
+            historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+        ): JsonObject = buildJsonObject {
             put("threadId", threadId)
             put("cursor", cursor)
-            put("limit", THREAD_HISTORY_PAGE_SIZE)
+            put("limit", historyPageSize)
             put("sortDirection", "desc")
             put("itemsView", "full")
         }
@@ -914,8 +1014,13 @@ class CodexRpcClient(
             put("sortKey", "updated_at")
             put("sortDirection", "desc")
             put("archived", archived)
-            // Desktop passes an empty filter so app-server includes every interactive source.
-            put("sourceKinds", buildJsonArray {})
+            // 包含 CLI / 桌面 / exec 等来源，避免旧会话被默认的 interactive 过滤掉。
+            put("sourceKinds", buildJsonArray {
+                add(JsonPrimitive("cli"))
+                add(JsonPrimitive("vscode"))
+                add(JsonPrimitive("exec"))
+                add(JsonPrimitive("appServer"))
+            })
             if (!cursor.isNullOrBlank()) put("cursor", cursor)
         }
 

@@ -1,44 +1,85 @@
 package com.codex.remote.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.codex.remote.AppViewModel
 import com.codex.remote.ui.screens.ConnectionsScreen
+import com.codex.remote.ui.screens.SettingsScreen
+import com.codex.remote.ui.screens.RemoteSettingsScreen
+import com.codex.remote.ui.screens.StartupFailureScreen
+import com.codex.remote.ui.screens.StartupSplashScreen
 import com.codex.remote.ui.screens.WorkspaceScreen
+import com.codex.remote.ui.theme.ProvideFontScale
+import kotlinx.coroutines.delay
 
 @Composable
 fun CodexRemoteApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsState()
-    val showConnections = state.showConnections || state.activeConnection == null
+    val showConnections = state.showConnections || (state.activeConnection == null && !state.showSettings)
+    var splashMinimumElapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(state.startupAttempt) {
+        splashMinimumElapsed = false
+        delay(500)
+        splashMinimumElapsed = true
+    }
+    val checkingStartupConnection = state.isRestoringLastConnection
 
-    if (state.isRestoringLastConnection) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    } else if (showConnections) {
-        ConnectionsScreen(
-            state = state,
-            onBack = { viewModel.showConnections(false) },
-            onAdd = { viewModel.editConnection() },
-            onEdit = viewModel::editConnection,
-            onDelete = viewModel::deleteConnection,
-            onConnect = viewModel::connect,
-            onSave = viewModel::saveConnection,
-            onCloseEditor = viewModel::closeEditor,
-            onDismissNotice = viewModel::clearNotice,
-        )
-    } else {
-        WorkspaceScreen(
+    ProvideFontScale(state.fontSettings.interfaceScale) {
+        if (checkingStartupConnection || !splashMinimumElapsed) {
+            StartupSplashScreen(
+                checkingConnection = checkingStartupConnection,
+                host = state.activeConnection?.host,
+            )
+        } else if (state.startupFailure) {
+            StartupFailureScreen(
+                state = state,
+                onCheckConnectionSettings = viewModel::openStartupConnectionSettings,
+                onRetry = viewModel::retryStartupConnection,
+            )
+        } else if (state.showRemoteSettings) {
+            RemoteSettingsScreen(
+                state = state,
+                onBack = viewModel::closeRemoteSettings,
+                onReload = viewModel::loadRemoteSettings,
+                onSave = viewModel::saveRemoteSettings,
+                onReloadMcp = viewModel::reloadMcpServers,
+                onDismissNotice = viewModel::clearNotice,
+            )
+        } else if (showConnections) {
+            ConnectionsScreen(
+                state = state,
+                onBack = { viewModel.showConnections(false) },
+                onAdd = { viewModel.editConnection() },
+                onEdit = viewModel::editConnection,
+                onDelete = viewModel::deleteConnection,
+                onConnect = viewModel::connect,
+                onSave = viewModel::saveConnection,
+                onCloseEditor = viewModel::closeEditor,
+                onDismissNotice = viewModel::clearNotice,
+            )
+        } else if (state.showSettings) {
+            SettingsScreen(
+                state = state,
+                onBack = viewModel::closeSettings,
+                onOpenConnections = { viewModel.showConnections(true) },
+                onOpenRootPicker = viewModel::openRootPicker,
+                onNavigateRootPicker = viewModel::navigateRootPicker,
+                onChooseRoot = viewModel::chooseRootDirectory,
+                onCloseRootPicker = viewModel::closeRootPicker,
+                onOpenRemoteSettings = viewModel::openRemoteSettings,
+                onSaveFontSettings = viewModel::saveFontSettings,
+                onSetDataSaverMode = viewModel::setDataSaverMode,
+            )
+        } else {
+            WorkspaceScreen(
             state = state,
             onOpenConnections = { viewModel.showConnections(true) },
             onNewThread = viewModel::newThread,
-            onSelectProject = viewModel::selectProject,
             onSelectThread = viewModel::selectThread,
             onLoadOlderHistory = viewModel::loadOlderHistory,
             onRenameThread = viewModel::renameThread,
@@ -70,12 +111,23 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onSetPermissionMode = viewModel::setPermissionMode,
             onLoadRemoteDirectory = viewModel::loadRemoteDirectory,
             onClearRemoteDirectory = viewModel::clearRemoteDirectory,
+            onOpenProjectPicker = viewModel::openProjectPicker,
+            onNavigateProjectPicker = viewModel::navigateProjectPicker,
+            onChooseProjectDirectory = viewModel::chooseProjectDirectory,
+            onCreateProjectFolder = viewModel::createProjectFolder,
+            onClearProjectFolderCreateError = viewModel::clearProjectFolderCreateError,
+            onLeaveProject = viewModel::leaveProject,
+            onCloseProjectPicker = viewModel::closeProjectPicker,
+            onSwitchConnection = viewModel::connect,
+            onOpenSettings = viewModel::openSettings,
             onStartLogin = viewModel::startRemoteLogin,
             onCancelLogin = viewModel::cancelRemoteLogin,
             onApproval = viewModel::respondToApproval,
             onTrustHostKey = viewModel::trustPendingHostKey,
             onRejectHostKey = viewModel::rejectPendingHostKey,
             onDismissNotice = viewModel::clearNotice,
+            onFetchRemoteAsset = viewModel::requestRemoteAsset,
         )
+        }
     }
 }

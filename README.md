@@ -1,4 +1,4 @@
-# Codex Remote for Android
+# Codex over SSH
 
 [![Android CI](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml/badge.svg)](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -24,6 +24,8 @@ The current Desktop parity matrix and known gaps are tracked in
 
 No project path is configured on Android. Existing projects and conversations
 come from the remote Codex history returned by `thread/list`.
+The project picker can browse the configured remote root, create a named project
+folder over SFTP, and start a new task directly in that folder.
 Opening a conversation resumes its live app-server subscription while loading
 only the latest five full turns; older turns are fetched as the chat is scrolled
 to the top, with a legacy full-history fallback for older Codex hosts.
@@ -36,6 +38,20 @@ The composer uses the same remote app-server surfaces for Plan mode, service
 tiers, permission profiles, image input, running-turn steering, Goals, context
 compaction, forks, code review, MCP status, remote skills and installed plugins.
 Task pins are stored on the remote Codex thread rather than only on Android.
+
+Final answers can reference files on the Codex host with normal Markdown image
+and link syntax. Remote images are fetched over the existing SSH/SFTP connection
+and rendered inline; other linked files can be fetched into the app cache, then
+opened or handed to Android's share/save sheet with their original filename.
+
+The local settings include an optional mobile-data saver with three policies:
+off, metered networks only (default), or always. While active it loads only the
+first thread-list page, keeps the initial history to two turns, skips archived
+thread prefetching, and requires an explicit tap before fetching remote images.
+
+Each app launch begins with a half-second "Codex over SSH" splash. When a previous
+host is configured, the app probes SSH in parallel; failures open a dedicated
+connection-failure screen with retry and connection-settings actions.
 
 ## Install
 

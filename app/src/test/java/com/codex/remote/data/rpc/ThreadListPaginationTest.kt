@@ -36,7 +36,10 @@ class ThreadListPaginationTest {
 
         assertFalse(params.containsKey("cwd"))
         assertFalse(params.containsKey("cursor"))
-        assertTrue(params.getValue("sourceKinds").jsonArray.isEmpty())
+        assertEquals(
+            setOf("cli", "vscode", "exec", "appServer"),
+            params.getValue("sourceKinds").jsonArray.map { it.jsonPrimitive.content }.toSet(),
+        )
     }
 
     @Test
@@ -46,7 +49,10 @@ class ThreadListPaginationTest {
         assertEquals("next-page", params.getValue("cursor").jsonPrimitive.content)
         assertTrue(params.getValue("archived").jsonPrimitive.content.toBoolean())
         assertFalse(params.containsKey("cwd"))
-        assertTrue(params.getValue("sourceKinds").jsonArray.isEmpty())
+        assertEquals(
+            setOf("cli", "vscode", "exec", "appServer"),
+            params.getValue("sourceKinds").jsonArray.map { it.jsonPrimitive.content }.toSet(),
+        )
     }
 
     @Test

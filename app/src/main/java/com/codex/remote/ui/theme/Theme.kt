@@ -7,8 +7,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -24,6 +28,20 @@ val Ink = Color(0xFF171716)
 val WarmBackground = Color(0xFFF7F7F5)
 val Panel = Color(0xFFF0F0ED)
 val Stroke = Color(0xFFD9D9D4)
+
+val LocalConversationFontScale = staticCompositionLocalOf { 1f }
+
+@Composable
+fun ProvideFontScale(scale: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = density.density,
+            fontScale = density.fontScale * scale.coerceAtLeast(0.1f),
+        ),
+        content = content,
+    )
+}
 
 private val LightColors = lightColorScheme(
     primary = Ink,
