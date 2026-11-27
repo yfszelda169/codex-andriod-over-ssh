@@ -1,26 +1,21 @@
 # Codex over SSH
 
-[![Android CI](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml/badge.svg)](https://github.com/liuaho6-commits/codex-remote-android/actions/workflows/android.yml)
+**codex-andriod-over-ssh** — 一个通过 SSH 连接远端 Codex Desktop 的 Android 客户端。
+
+**中文** | [English](README.en.md)
+
+[![Android CI](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml/badge.svg)](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-An Android client for Codex hosts reached over SSH. A saved connection represents
-one host; after connecting, the app imports every resumable remote Codex
-conversation and groups projects from each thread's working directory. The app
-does not run a local agent: it starts `codex app-server` remotely and speaks its
-JSONL protocol over SSH.
+> 本仓库：[yfszelda169/codex-andriod-over-ssh](https://github.com/yfszelda169/codex-andriod-over-ssh)
+>
+> 基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改。
 
-Implementation notes and the audited Codex source boundary are documented in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-The current Desktop parity matrix and known gaps are tracked in
-[`docs/FEATURE_PARITY.md`](docs/FEATURE_PARITY.md).
+## 简介
 
-## Remote host requirements
+这是一个 Android 客户端，用来通过 SSH 连接远端 Codex Desktop。每个保存的连接对应一台远程主机；连接成功后，应用会把该主机上所有可继续的 Codex 会话导入进来，并按会话的工作目录自动归类到不同项目。
 
-- OpenSSH access with a password or PEM/OpenSSH private key.
-- `codex` installed and available from the remote login shell (`codex --version`).
-- A Codex account on the remote host. Existing API-key/ChatGPT auth is reused;
-  when required, the app can start Codex's remote ChatGPT device-code login.
-- A trusted, least-privilege remote user.
+应用本身不运行本地 Agent。它通过 SSH 在远端启动 `codex app-server`，再用 JSONL 协议与之通信；真正的 Agent 运行、代码仓库访问、登录认证、工具调用和审批，都由远端安装的 Codex 处理。
 
 No project path is configured on Android. Existing projects and conversations
 come from the remote Codex history returned by `thread/list`.
@@ -30,14 +25,13 @@ Opening a conversation resumes its live app-server subscription while loading
 only the latest five full turns; older turns are fetched as the chat is scrolled
 to the top, with a legacy full-history fallback for older Codex hosts.
 
-The model and reasoning pickers are also remote data. They are loaded from
-`model/list`, so the choices follow the Codex version and account configured on
-that SSH host rather than a hard-coded Android catalog.
+## 本分支的主要改动
 
-The composer uses the same remote app-server surfaces for Plan mode, service
-tiers, permission profiles, image input, running-turn steering, Goals, context
-compaction, forks, code review, MCP status, remote skills and installed plugins.
-Task pins are stored on the remote Codex thread rather than only on Android.
+- 界面和错误提示已中文化
+- 新增设置页：点击齿轮进入设置，可在其中管理远程主机
+- 时间线里的命令、思考过程、工具调用和代码审查等过程块默认收起
+- 支持在远端选择项目目录
+- 启用 SSH keep-alive，弱网或切换网络时连接更稳定
 
 Final answers can reference files on the Codex host with normal Markdown image
 and link syntax. Remote images are fetched over the existing SSH/SFTP connection
@@ -55,30 +49,50 @@ connection-failure screen with retry and connection-settings actions.
 
 ## Install
 
-Download the signed APK from the latest
-[GitHub release](https://github.com/liuaho6-commits/codex-remote-android/releases/latest).
-Android may ask you to allow installation from your browser or file manager.
+- 一台支持密码或 PEM/OpenSSH 私钥登录的 OpenSSH 主机。
+- 远端已安装 `codex`，并且能在登录 shell 中直接运行（`codex --version`）。
+- 远端主机上有可用的 Codex 账号。应用会复用已有的 API Key 或 ChatGPT 登录状态；需要登录时，会走官方的设备码流程。
+- 建议使用可信、权限尽量小的远程用户。
 
-The project is an unofficial community client. It is not affiliated with or
-endorsed by OpenAI. Codex and OpenAI are trademarks of their respective owner.
+## 工作方式
 
-## Build
+Android 端不需要配置项目路径。项目和会话都来自远端 Codex 的历史记录，由 `thread/list` 返回。
 
-Open this directory in Android Studio, or run `./gradlew assembleDebug` with
-JDK 17 and Android SDK 35 installed.
+打开会话后，应用会恢复与 app-server 的实时订阅，先加载最近 5 轮完整对话；向上滚动时再继续加载更早的轮次。连接旧版 Codex Desktop 时，则回退为读取完整历史。
 
-Run the device-side regression suite on a connected emulator or Android device:
+模型和推理强度选项也来自远端，通过 `model/list` 获取。因此可选模型会跟随远端 Codex 的版本和账号配置，而不是在 Android 端硬编码。
 
-```text
+输入区（Composer）调用的也是远端 app-server 的同一套能力，包括 Plan 模式、服务等级、权限配置、图片输入、运行中转向（steering）、目标（Goals）、上下文压缩、Fork 会话、代码审查、MCP 状态、远端技能和已安装插件。会话置顶状态保存在远端 Codex 的线程记录里，而不是只存在 Android 本地。
+
+## 安装
+
+本仓库目前只提供源码，还没有发布 APK。请用 Android Studio 打开本目录，或运行 `./gradlew assembleDebug` 自行构建。
+
+也可以从 [Hao Liu 的 release](https://github.com/liuhao-labs/codex-remote-android/releases/latest) 下载原项目的 APK。安装时，Android 可能会提示允许浏览器或文件管理器安装应用。
+
+## 源码
+
+```bash
+git clone https://github.com/yfszelda169/codex-andriod-over-ssh.git
+```
+
+## 构建
+
+在 Android Studio 中打开本目录，或安装 JDK 17 和 Android SDK 35 后运行：
+
+```bash
+./gradlew assembleDebug
+```
+
+在已连接的模拟器或 Android 设备上运行设备端回归测试：
+
+```bash
 ./gradlew connectedDebugAndroidTest
 ```
 
-The first SSH handshake asks you to verify its SHA-256 host-key fingerprint
-before any password or private key is sent. Subsequent key changes are blocked
-until the saved fingerprint is explicitly cleared by editing the connection.
+首次通过 SSH 连接时，应用会要求你确认主机的 SHA-256 指纹，确认后才会发送密码或私钥。此后如果主机密钥发生变化，连接会被阻止，直到你编辑该连接并清除已保存的指纹。
 
-To produce a signed release build, provide these environment variables before
-running `./gradlew assembleRelease`:
+构建签名 release 版本前，请先设置以下环境变量：
 
 ```text
 CODEX_REMOTE_KEYSTORE_PATH
@@ -87,9 +101,20 @@ CODEX_REMOTE_KEY_ALIAS
 CODEX_REMOTE_KEY_PASSWORD
 ```
 
-Signing material must remain outside the repository. APKs, keystores, local SDK
-configuration, build caches, and QA captures are excluded by `.gitignore`.
+签名材料必须放在仓库之外。APK、keystore、本地 SDK 配置、构建缓存和 QA 截图都已被 `.gitignore` 排除。
 
-## License
+## 致谢
 
-Licensed under the [Apache License 2.0](LICENSE).
+本项目基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改而来，感谢原作者的设计和实现。
+
+也感谢 [OpenAI Codex](https://github.com/openai/codex) 项目提供的 app-server 协议和开源实现。
+
+- 原项目：Copyright 2026 Hao Liu，Apache License 2.0
+- OpenAI Codex：Copyright 2025 OpenAI，Apache License 2.0
+- 本分支修改：Copyright 2026 yfszelda169
+
+本项目是非官方社区客户端，与 OpenAI 没有隶属关系，也未获得其背书。Codex 和 OpenAI 是各自权利人的商标。
+
+## 许可证
+
+本项目使用 [Apache License 2.0](LICENSE)。版权与归属信息见 [NOTICE](NOTICE)。
