@@ -195,4 +195,24 @@ val block = "${'$'}stillRaw${'$'}"
         assertTrue(presentation[1].item.body.contains("1. pwd"))
         assertTrue(presentation[1].item.body.contains("2. git status"))
     }
+
+    @Test
+    fun completedTurnsHideIntermediateProcess() {
+        val timeline = listOf(
+            TimelineItem("user-1", TimelineKind.USER, body = "first"),
+            TimelineItem("old-process", TimelineKind.TOOL, body = "old"),
+            TimelineItem("answer-1", TimelineKind.AGENT, body = "first answer"),
+            TimelineItem("user-2", TimelineKind.USER, body = "second"),
+            TimelineItem("current-process", TimelineKind.TOOL, body = "current"),
+        )
+
+        assertEquals(
+            listOf("user-1", "answer-1", "user-2", "current-process"),
+            timeline.visibleForConversation(isTurnRunning = true).map(TimelineItem::id),
+        )
+        assertEquals(
+            listOf("user-1", "answer-1", "user-2"),
+            timeline.visibleForConversation(isTurnRunning = false).map(TimelineItem::id),
+        )
+    }
 }

@@ -1277,6 +1277,28 @@ internal fun groupConsecutiveCommands(timeline: List<TimelineItem>): List<Timeli
     }
 }
 
+internal fun TimelineKind.isIntermediateProcess(): Boolean = when (this) {
+    TimelineKind.REASONING,
+    TimelineKind.PLAN,
+    TimelineKind.COMMAND,
+    TimelineKind.FILE_CHANGE,
+    TimelineKind.TOOL,
+    TimelineKind.REVIEW,
+    TimelineKind.COMPACTION,
+    -> true
+    TimelineKind.USER,
+    TimelineKind.AGENT,
+    TimelineKind.ERROR,
+    -> false
+}
+
+internal fun List<TimelineItem>.visibleForConversation(isTurnRunning: Boolean): List<TimelineItem> {
+    val lastUserIndex = indexOfLast { it.kind == TimelineKind.USER }
+    return filterIndexed { index, item ->
+        !item.kind.isIntermediateProcess() || (isTurnRunning && index > lastUserIndex)
+    }
+}
+
 @Composable
 private fun Conversation(
     state: AppUiState,
@@ -1290,7 +1312,9 @@ private fun Conversation(
 ) {
     val conversationKey = state.selectedThreadId ?: "project:${state.selectedProjectPath.orEmpty()}"
     val scrollScope = rememberCoroutineScope()
-    val presentationTimeline = remember(state.timeline) { groupConsecutiveCommands(state.timeline) }
+    val presentationTimeline = remember(state.timeline, state.isTurnRunning) {
+        groupConsecutiveCommands(state.timeline.visibleForConversation(state.isTurnRunning))
+    }
     var pendingHistoryAnchor by remember(conversationKey) { mutableStateOf<HistoryScrollAnchor?>(null) }
     var programmaticScroll by remember(conversationKey) { mutableStateOf(false) }
     val historyHeaderVisible = state.hasOlderHistory ||
