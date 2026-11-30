@@ -194,9 +194,10 @@ fun SettingsScreen(
             SettingsRow(
                 icon = { Spacer(Modifier.width(22.dp)) },
                 title = "远端 Codex",
-                subtitle = state.remoteServer?.codexVersion?.takeIf { it.isNotBlank() }
-                    ?.let { "Codex $it" }
-                    ?: "未连接",
+                subtitle = state.remoteServer?.let { server ->
+                    server.codexVersion.takeIf(String::isNotBlank)?.let { "Codex $it" }
+                        ?: "已连接 · 版本未知"
+                } ?: "未连接",
                 onClick = null,
             )
             Spacer(Modifier.height(24.dp))

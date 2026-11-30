@@ -1,6 +1,7 @@
 package com.codex.remote.data.rpc
 
 import com.codex.remote.BuildConfig
+import com.codex.remote.parseCodexVersion
 import com.codex.remote.data.ssh.ActiveSshTransport
 import com.codex.remote.domain.ApprovalKind
 import com.codex.remote.domain.ApprovalQuestion
@@ -127,12 +128,13 @@ class CodexRpcClient(
             initializeParams(),
         )
         notify("initialized", buildJsonObject {})
+        val userAgent = result.string("userAgent").orEmpty()
         return RemoteServerInfo(
-            userAgent = result.string("userAgent").orEmpty(),
+            userAgent = userAgent,
             codexHome = result.string("codexHome").orEmpty(),
             platformFamily = result.string("platformFamily") ?: transport.remotePlatform.name.lowercase(),
             platformOs = result.string("platformOs") ?: transport.remotePlatform.name.lowercase(),
-            codexVersion = transport.codexVersion,
+            codexVersion = transport.codexVersion.ifBlank { parseCodexVersion(userAgent).orEmpty() },
         )
     }
 

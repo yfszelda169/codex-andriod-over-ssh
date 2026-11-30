@@ -1,6 +1,7 @@
 package com.codex.remote.data.ssh
 
 import android.content.Context
+import com.codex.remote.parseCodexVersion
 import com.codex.remote.domain.AuthType
 import com.codex.remote.domain.ConnectionSecrets
 import com.codex.remote.domain.RemotePlatform
@@ -310,18 +311,14 @@ class SshAppServerTransportFactory(private val context: Context) {
 
     private fun readCodexVersion(ssh: SSHClient, platform: RemotePlatform): String {
         val probe = runCommand(ssh, codexVersionCommand(platform))
-        val version = probe.stdout.lineSequence()
-            .map(String::trim)
-            .firstOrNull { it.startsWith("codex-cli ") || it.startsWith("codex ") }
-        if (probe.exitStatus != 0 || version == null) {
-            val detail = probe.stderr.lineSequence().lastOrNull { it.isNotBlank() }
-                ?: probe.stdout.lineSequence().lastOrNull { it.isNotBlank() }
-                ?: "codex --version 未返回版本"
+        val version = parseCodexVersion(probe.stdout)
+            ?: parseCodexVersion(probe.stderr)
+        if (probe.exitStatus != 0 && version == null) {
             throw RemoteCodexUnavailableException(
-                "远端登录 shell 找不到可用的 Codex CLI。请先在远端运行 codex --version 并完成安装。$detail",
+                "无法执行 codex --version，请确认 Codex 已安装并在登录 shell 中可用。",
             )
         }
-        return version.substringAfter(' ').trim()
+        return version.orEmpty()
     }
 
     private fun runCommand(ssh: SSHClient, commandLine: String): ProbeResult {
