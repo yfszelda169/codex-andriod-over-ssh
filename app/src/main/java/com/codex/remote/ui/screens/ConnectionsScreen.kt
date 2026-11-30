@@ -44,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -81,6 +83,8 @@ import com.codex.remote.domain.ConnectionStatus
 import com.codex.remote.domain.RemotePlatform
 import com.codex.remote.domain.SavedConnection
 import com.codex.remote.domain.validationIssues
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,7 +140,8 @@ fun ConnectionsScreen(
                 EmptyConnections(onAdd)
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp)
+                        .padding(horizontal = CodexSpacing.pageGutter, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("SSH 主机", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -153,7 +158,7 @@ fun ConnectionsScreen(
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(CodexRadius.card),
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
                             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -199,14 +204,15 @@ fun ConnectionsScreen(
 @Composable
 private fun EmptyConnections(onAdd: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxHeight().widthIn(max = 420.dp).padding(28.dp),
+        modifier = Modifier.fillMaxHeight().widthIn(max = 420.dp)
+            .padding(horizontal = CodexSpacing.pageGutter, vertical = CodexSpacing.xLarge),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Surface(
             modifier = Modifier.size(64.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.panel),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Terminal, contentDescription = null, modifier = Modifier.size(30.dp))
@@ -216,9 +222,10 @@ private fun EmptyConnections(onAdd: () -> Unit) {
         Text("连接远程主机", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Codex 在远程主机上运行。连接后自动导入项目和会话。",
+            "Codex 在远程主机上运行。\n连接后自动导入项目和会话。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(22.dp))
         Button(onClick = onAdd) {
@@ -239,7 +246,7 @@ private fun ConnectionRow(
     onDelete: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -250,7 +257,7 @@ private fun ConnectionRow(
             Surface(
                 modifier = Modifier.size(40.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(CodexRadius.small),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(21.dp))
@@ -339,7 +346,12 @@ private fun ConnectionEditor(
                             .onSizeChanged { formViewportPx = it.height }
                             .widthIn(max = 720.dp)
                             .align(Alignment.TopCenter)
-                            .padding(start = 20.dp, top = 20.dp, end = 26.dp, bottom = 20.dp),
+                            .padding(
+                                start = CodexSpacing.pageGutter,
+                                top = CodexSpacing.large,
+                                end = CodexSpacing.pageGutter,
+                                bottom = CodexSpacing.large,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                     SectionLabel("连接")
@@ -398,18 +410,25 @@ private fun ConnectionEditor(
                         } else null,
                     )
                     SectionLabel("认证方式")
+                    val chipColors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = draft.authType == AuthType.PASSWORD,
                             onClick = { draft = draft.copy(authType = AuthType.PASSWORD) },
                             label = { Text("密码") },
                             leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            colors = chipColors,
                         )
                         FilterChip(
                             selected = draft.authType == AuthType.PRIVATE_KEY,
                             onClick = { draft = draft.copy(authType = AuthType.PRIVATE_KEY) },
                             label = { Text("私钥") },
                             leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            colors = chipColors,
                         )
                     }
                     if (draft.authType == AuthType.PASSWORD) {
@@ -455,6 +474,7 @@ private fun ConnectionEditor(
                                 selected = draft.platform == platform,
                                 onClick = { draft = draft.copy(platform = platform) },
                                 label = { Text(platform.displayName) },
+                                colors = chipColors,
                             )
                         }
                     }
@@ -506,7 +526,8 @@ private fun ConnectionEditor(
                 if (attemptedSave && validationIssue != null) {
                     Text(
                         validationIssue.message,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )

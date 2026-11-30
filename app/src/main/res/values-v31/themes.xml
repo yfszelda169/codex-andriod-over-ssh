@@ -2,10 +2,10 @@
     <style name="Theme.CodexRemote" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F7F7F5</item>
-        <item name="android:navigationBarColor">#F7F7F5</item>
+        <item name="android:statusBarColor">#F2F2F7</item>
+        <item name="android:navigationBarColor">#F2F2F7</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#F7F7F5</item>
+        <item name="android:windowBackground">#F2F2F7</item>
         <item name="android:windowSplashScreenBackground">@color/launcher_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
         <item name="android:windowSplashScreenAnimationDuration">200</item>

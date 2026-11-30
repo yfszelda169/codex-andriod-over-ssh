@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +75,8 @@ import com.codex.remote.domain.RemotePlatform
 import com.codex.remote.domain.dataSaverHistoryTurns
 import com.codex.remote.domain.dataSaverThreadPageSize
 import com.codex.remote.domain.validationIssues
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 
 @Composable
 fun OnboardingScreen(
@@ -177,7 +180,7 @@ private fun WelcomePage(onNext: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(76.dp)
-                .clip(RoundedCornerShape(19.dp))
+                .clip(RoundedCornerShape(CodexRadius.panel))
                 .background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
         ) {
@@ -200,7 +203,7 @@ private fun WelcomePage(onNext: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {
@@ -212,7 +215,7 @@ private fun WelcomePage(onNext: () -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -245,7 +248,7 @@ private fun ConnectionPage(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onBack,
-                    modifier = Modifier.width(92.dp).height(50.dp),
+                    modifier = Modifier.width(112.dp).height(50.dp),
                     shape = OnboardingButtonShape,
                 ) {
                     Text("上一步")
@@ -320,9 +323,9 @@ private fun ConnectionPage(
                 onClick = { onDraftChange(draft.copy(authType = AuthType.PASSWORD)) },
                 label = { Text("密码") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
                 ),
                 leadingIcon = {
                     Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -333,9 +336,9 @@ private fun ConnectionPage(
                 onClick = { onDraftChange(draft.copy(authType = AuthType.PRIVATE_KEY)) },
                 label = { Text("SSH 私钥") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
                 ),
                 leadingIcon = {
                     Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -422,7 +425,7 @@ private fun PreferencesPage(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onBack,
-                    modifier = Modifier.width(92.dp).height(50.dp),
+                    modifier = Modifier.width(112.dp).height(50.dp),
                     shape = OnboardingButtonShape,
                 ) {
                     Text("上一步")
@@ -478,7 +481,7 @@ private fun PreferencesPage(
         }
         Spacer(Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
             Column(Modifier.padding(12.dp)) {
@@ -511,7 +514,7 @@ private fun CustomDataSaverPage(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onBack,
-                    modifier = Modifier.width(92.dp).height(50.dp),
+                    modifier = Modifier.width(112.dp).height(50.dp),
                     shape = OnboardingButtonShape,
                 ) {
                     Text("上一步")
@@ -552,7 +555,7 @@ private fun ReviewPage(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onBack,
-                    modifier = Modifier.width(92.dp).height(50.dp),
+                    modifier = Modifier.width(112.dp).height(50.dp),
                     shape = OnboardingButtonShape,
                 ) {
                     Text("上一步")
@@ -572,7 +575,7 @@ private fun ReviewPage(
         OnboardingLead("连接成功后再选择远端项目根目录。第一次连接需要确认 SSH 主机指纹。")
         Spacer(Modifier.height(16.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {
@@ -588,7 +591,7 @@ private fun ReviewPage(
         state.onboardingError?.let {
             Spacer(Modifier.height(12.dp))
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.errorContainer,
             ) {
                 Text(
@@ -601,7 +604,7 @@ private fun ReviewPage(
         }
         Spacer(Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
             Text(
@@ -624,13 +627,14 @@ private fun ConnectingPage(host: String) {
             .navigationBarsPadding(),
     ) {
         Column(
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 30.dp),
+            modifier = Modifier.align(Alignment.Center)
+                .padding(horizontal = CodexSpacing.pageGutter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 modifier = Modifier
                     .size(90.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(CodexRadius.large))
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
@@ -689,15 +693,13 @@ private fun FailurePage(
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                "条件分支",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Spacer(Modifier.width(40.dp))
         }
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+            modifier = Modifier.weight(1f)
+                .widthIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CodexSpacing.pageGutter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(28.dp))
@@ -722,7 +724,7 @@ private fun FailurePage(
             Spacer(Modifier.height(20.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
             ) {
@@ -742,7 +744,7 @@ private fun FailurePage(
             Spacer(Modifier.height(12.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Text(
@@ -760,7 +762,7 @@ private fun FailurePage(
             ) {
                 OutlinedButton(
                     onClick = onEdit,
-                    modifier = Modifier.width(112.dp).height(50.dp).testTag("onboarding-failure-edit"),
+                    modifier = Modifier.width(128.dp).height(50.dp).testTag("onboarding-failure-edit"),
                     shape = OnboardingButtonShape,
                 ) {
                     Text("返回修改")
@@ -802,7 +804,7 @@ private fun RootPage(
         },
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(CodexRadius.capsule),
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
             Text(
@@ -818,7 +820,7 @@ private fun RootPage(
         OnboardingLead("现在已读取远端磁盘。以后新建项目都会放在所选根目录下。")
         Spacer(Modifier.height(15.dp))
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {
@@ -860,7 +862,7 @@ private fun RootPage(
             }
         }
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {
@@ -1001,7 +1003,7 @@ private fun CompletePage(
         Spacer(Modifier.height(12.dp))
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1057,7 +1059,8 @@ private fun OnboardingPage(
         }
         if (step != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = CodexSpacing.pageGutter, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 repeat(5) { index ->
@@ -1074,16 +1077,33 @@ private fun OnboardingPage(
                 }
             }
         }
-        Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = 22.dp, top = 12.dp, end = 22.dp, bottom = 20.dp),
-            content = content,
-        )
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = CodexSpacing.pageGutter,
+                        top = CodexSpacing.medium,
+                        end = CodexSpacing.pageGutter,
+                        bottom = CodexSpacing.large,
+                    ),
+                content = content,
+            )
+        }
         Surface(shadowElevation = 8.dp) {
             Box(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = CodexSpacing.pageGutter, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                footer()
+                Box(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                    footer()
+                }
             }
         }
     }
@@ -1094,7 +1114,7 @@ private fun OnboardingKicker(text: String, error: Boolean = false) {
     Text(
         text,
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
     )
     Spacer(Modifier.height(6.dp))
 }
@@ -1118,7 +1138,7 @@ private fun OnboardingLead(
     Text(
         text,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = if (centered) TextAlign.Center else TextAlign.Start,
     )
@@ -1138,7 +1158,7 @@ private fun OnboardingCheckRow(title: String, copy: String) {
         )
         Spacer(Modifier.width(9.dp))
         Column {
-            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
             Text(
                 copy,
                 style = MaterialTheme.typography.bodySmall,
@@ -1163,7 +1183,7 @@ private fun DataSaverChoice(
             .fillMaxWidth()
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             if (selected) 1.5.dp else 1.dp,
@@ -1203,7 +1223,7 @@ private fun DataSaverChoice(
                     badge?.let {
                         Spacer(Modifier.width(7.dp))
                         Surface(
-                            shape = RoundedCornerShape(5.dp),
+                            shape = RoundedCornerShape(CodexRadius.small),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
@@ -1236,7 +1256,7 @@ private fun DataSaverChoice(
 @Composable
 private fun OnboardingChip(text: String) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(CodexRadius.capsule),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Text(
@@ -1274,7 +1294,7 @@ private fun CompletionStat(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
     ) {
@@ -1345,4 +1365,4 @@ private fun DataSaverMode.reviewLabel(state: AppUiState): String = when (this) {
     }
 }
 
-private val OnboardingButtonShape = RoundedCornerShape(13.dp)
+private val OnboardingButtonShape = RoundedCornerShape(CodexRadius.card)

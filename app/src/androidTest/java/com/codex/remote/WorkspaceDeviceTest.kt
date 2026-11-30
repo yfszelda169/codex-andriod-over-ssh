@@ -424,6 +424,7 @@ val answer = 42
         )
         show(mutableStateOf(baseState(timeline = listOf(files))))
 
+        composeRule.onNodeWithText("处理过程").performClick()
         composeRule.onNodeWithText("已编辑 2 个文件").assertIsDisplayed()
         composeRule.onNodeWithText("--- a/app/src/Main.kt").assertDoesNotExist()
         composeRule.onNodeWithText("已编辑 2 个文件").performClick()
@@ -513,7 +514,7 @@ val answer = 42
         callbacks: WorkspaceCallbacks = WorkspaceCallbacks(),
     ) {
         composeRule.setContent {
-            CodexRemoteTheme(darkTheme = false) {
+            CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
                 WorkspaceScreen(
                     state = state.value,
                     onOpenConnections = { callbacks.connectionListOpens++ },

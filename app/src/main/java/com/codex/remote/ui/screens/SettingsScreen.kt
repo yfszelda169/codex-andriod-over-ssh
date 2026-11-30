@@ -1,8 +1,10 @@
 package com.codex.remote.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -38,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +67,8 @@ import com.codex.remote.domain.DataSaverMode
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.isDataSaverActive
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.roundToInt
@@ -130,89 +137,101 @@ fun SettingsScreen(
         Column(
             Modifier.fillMaxSize().padding(padding)
                 .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SettingsSectionLabel("连接")
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.Computer, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "远程主机",
-                subtitle = state.activeConnection
-                    ?.let { "${it.name} · ${it.username}@${it.host}" }
-                    ?: "管理 SSH 主机与凭据",
-                onClick = onOpenConnections,
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsSectionLabel("本地设置")
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "外观",
-                subtitle = themeSummary(state.themeMode),
-                onClick = { showThemeSettings = true },
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "字号",
-                subtitle = fontSettingsSummary(state.fontSettings),
-                onClick = { showFontSettings = true },
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "数据传输",
-                subtitle = dataSaverSummary(state),
-                onClick = { showDataTransferSettings = true },
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsSwitchRow(
-                icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "完全访问权限",
-                subtitle = when {
-                    fullAccessAllowed == null -> "连接后读取远端 Codex 主机设置"
-                    !fullAccessAllowed -> "远端策略已禁用完全访问"
-                    fullAccessEnabled -> "已开启，输入区会显示“完全访问”"
-                    else -> "已关闭，输入区会显示“询问”"
-                },
-                enabled = fullAccessAllowed == true,
-                onCheckedChange = { enabled ->
-                    onSetPermissionMode(if (enabled) PermissionMode.FULL_ACCESS else PermissionMode.ASK)
-                },
-                checked = fullAccessEnabled,
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsSectionLabel("远端设置")
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "根目录",
-                subtitle = state.projectRoot,
-                onClick = onOpenRootPicker,
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "远端设置",
-                subtitle = state.remoteConfig
-                    ?.let { "${it.model.ifBlank { "默认模型" }} · ${it.approvalPolicy}" }
-                    ?: "模型、审批、功能开关（远端全局）",
-                onClick = onOpenRemoteSettings,
-            )
-            HorizontalDivider(Modifier.padding(start = 56.dp))
-            SettingsSectionLabel("关于")
-            SettingsRow(
-                icon = { Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "客户端版本",
-                subtitle = "${BuildConfig.VERSION_NAME} 汉化版",
-                onClick = null,
-            )
-            SettingsRow(
-                icon = { Spacer(Modifier.width(22.dp)) },
-                title = "远端 Codex",
-                subtitle = state.remoteServer?.let { server ->
-                    server.codexVersion.takeIf(String::isNotBlank)?.let { "Codex $it" }
-                        ?: "已连接 · 版本未知"
-                } ?: "未连接",
-                onClick = null,
-            )
-            Spacer(Modifier.height(24.dp))
+            Column(
+                Modifier.widthIn(max = 840.dp).fillMaxWidth()
+                    .padding(horizontal = CodexSpacing.pageGutter),
+            ) {
+                SettingsSectionLabel("连接")
+                SettingsCard {
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.Computer, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "远程主机",
+                        subtitle = state.activeConnection
+                            ?.let { "${it.name} · ${it.username}@${it.host}" }
+                            ?: "管理 SSH 主机与凭据",
+                        onClick = onOpenConnections,
+                    )
+                }
+                SettingsSectionLabel("本地设置")
+                SettingsCard {
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "外观",
+                        subtitle = themeSummary(state.themeMode),
+                        onClick = { showThemeSettings = true },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "字号",
+                        subtitle = fontSettingsSummary(state.fontSettings),
+                        onClick = { showFontSettings = true },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "数据传输",
+                        subtitle = dataSaverSummary(state),
+                        onClick = { showDataTransferSettings = true },
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "完全访问权限",
+                        subtitle = when {
+                            fullAccessAllowed == null -> "连接后读取远端 Codex 主机设置"
+                            !fullAccessAllowed -> "远端策略已禁用完全访问"
+                            fullAccessEnabled -> "已开启，输入区会显示“完全访问”"
+                            else -> "已关闭，输入区会显示“询问”"
+                        },
+                        enabled = fullAccessAllowed == true,
+                        onCheckedChange = { enabled ->
+                            onSetPermissionMode(if (enabled) PermissionMode.FULL_ACCESS else PermissionMode.ASK)
+                        },
+                        checked = fullAccessEnabled,
+                    )
+                }
+                SettingsSectionLabel("远端设置")
+                SettingsCard {
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "根目录",
+                        subtitle = state.projectRoot,
+                        onClick = onOpenRootPicker,
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "远端设置",
+                        subtitle = state.remoteConfig
+                            ?.let { "${it.model.ifBlank { "默认模型" }} · ${it.approvalPolicy}" }
+                            ?: "模型、审批、功能开关（远端全局）",
+                        onClick = onOpenRemoteSettings,
+                    )
+                }
+                SettingsSectionLabel("关于")
+                SettingsCard {
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "客户端版本",
+                        subtitle = "${BuildConfig.VERSION_NAME} 汉化版",
+                        onClick = null,
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = { Spacer(Modifier.width(22.dp)) },
+                        title = "远端 Codex",
+                        subtitle = state.remoteServer?.let { server ->
+                            server.codexVersion.takeIf(String::isNotBlank)?.let { "Codex $it" }
+                                ?: "已连接 · 版本未知"
+                        } ?: "未连接",
+                        onClick = null,
+                    )
+                }
+                Spacer(Modifier.height(CodexSpacing.xLarge))
+            }
         }
     }
 
@@ -490,9 +509,30 @@ private fun RootPathRow(name: String, onClick: () -> Unit) {
 internal fun SettingsSectionLabel(text: String) {
     Text(
         text,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 18.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(start = CodexSpacing.xSmall, top = 18.dp, bottom = 8.dp),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(CodexRadius.card),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = CodexSpacing.pageGutter),
+        color = MaterialTheme.colorScheme.outlineVariant,
     )
 }
 
@@ -506,7 +546,7 @@ private fun SettingsRow(
     Row(
         modifier = Modifier.fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = CodexSpacing.pageGutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon()
@@ -544,7 +584,7 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = CodexSpacing.pageGutter, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon()

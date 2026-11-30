@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,7 +96,13 @@ internal fun DataTransferSettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 28.dp),
+                .padding(
+                    start = CodexSpacing.pageGutter,
+                    top = 8.dp,
+                    end = CodexSpacing.pageGutter,
+                    bottom = 28.dp,
+                )
+                .widthIn(max = 840.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -101,7 +110,7 @@ internal fun DataTransferSettingsScreen(
             ) {
                 Surface(
                     modifier = Modifier.size(36.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(CodexRadius.small),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Icon(
@@ -173,7 +182,7 @@ internal fun DataTransferSettingsScreen(
             )
             Spacer(Modifier.height(18.dp))
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Text(
@@ -198,7 +207,7 @@ private fun TransferModeCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
@@ -224,7 +233,7 @@ private fun TransferModeCard(
                     badge?.let {
                         Spacer(Modifier.width(7.dp))
                         Surface(
-                            shape = RoundedCornerShape(5.dp),
+                            shape = RoundedCornerShape(CodexRadius.small),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
@@ -289,7 +298,13 @@ private fun CustomDataTransferSettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp),
+                    .padding(
+                        start = CodexSpacing.pageGutter,
+                        top = 8.dp,
+                        end = CodexSpacing.pageGutter,
+                        bottom = CodexSpacing.large,
+                    )
+                    .widthIn(max = 840.dp),
             ) {
                 Text(
                     "分别控制手机拉取的内容。自定义模式默认只在移动网络生效，不会限制远端 Codex 执行任务。",
@@ -312,7 +327,7 @@ private fun CustomDataTransferSettingsScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .height(50.dp)
                         .testTag("data-transfer-custom-save"),
-                    shape = RoundedCornerShape(13.dp),
+                    shape = RoundedCornerShape(CodexRadius.card),
                 ) {
                     Text("保存自定义规则")
                 }

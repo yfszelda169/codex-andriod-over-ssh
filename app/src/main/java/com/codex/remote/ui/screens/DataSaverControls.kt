@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverBackgroundPolicy
 import com.codex.remote.domain.DataSaverImagePolicy
+import com.codex.remote.ui.theme.CodexRadius
 
 @Composable
 internal fun CustomDataSaverSettingsForm(
@@ -151,7 +152,7 @@ private fun DataSaverSettingsGroup(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
     ) {

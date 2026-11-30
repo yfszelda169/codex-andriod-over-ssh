@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.codex.remote.BuildConfig
 import com.codex.remote.R
 import com.codex.remote.domain.AppUiState
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 
 @Composable
 fun StartupSplashScreen(
@@ -114,10 +117,12 @@ fun StartupFailureScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CodexSpacing.pageGutter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(64.dp))
@@ -152,7 +157,7 @@ fun StartupFailureScreen(
             Spacer(Modifier.height(22.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
@@ -212,7 +217,7 @@ fun StartupFailureScreen(
 private fun StartupMark() {
     Box(
         modifier = Modifier.size(92.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(CodexRadius.large))
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center,
     ) {

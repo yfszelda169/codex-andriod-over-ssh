@@ -50,7 +50,7 @@ class OnboardingDeviceTest {
         var submitted = 0
         var savedCustom: CustomDataSaverSettings? = null
         composeRule.setContent {
-            CodexRemoteTheme(darkTheme = false) {
+            CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
                 OnboardingScreen(
                     state = state.value,
                     onDraftChange = { state.value = state.value.copy(onboardingDraft = it) },
@@ -126,7 +126,7 @@ class OnboardingDeviceTest {
         var chosenRoot: String? = null
         var completed = 0
         composeRule.setContent {
-            CodexRemoteTheme(darkTheme = false) {
+            CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
                 OnboardingScreen(
                     state = state.value,
                     onDraftChange = {},

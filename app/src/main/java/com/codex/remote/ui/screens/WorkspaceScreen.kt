@@ -208,6 +208,8 @@ import com.codex.remote.domain.remoteImageReferences
 import com.codex.remote.domain.replaceComposerTrigger
 import com.codex.remote.domain.rewriteRemoteImageSources
 import com.codex.remote.ui.theme.LocalConversationFontScale
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 import com.codex.remote.ui.theme.MonoText
 import com.codex.remote.ui.theme.ProvideFontScale
 import io.noties.markwon.Markwon
@@ -672,7 +674,7 @@ private fun CompactSearchField(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -724,7 +726,7 @@ private fun ThreadSidebarRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(CodexRadius.small))
             .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
             .clickable(onClick = onSelect)
             .padding(start = 38.dp, end = 3.dp, top = 6.dp, bottom = 6.dp),
@@ -842,7 +844,8 @@ private fun ThreadActionsMenu(
 @Composable
 private fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(5.dp))
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(CodexRadius.small))
             .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1702,7 +1705,7 @@ private fun TurnProcessSummary(
     var expanded by remember(presentation.item.id) { mutableStateOf(false) }
     Surface(
         modifier = modifier.animateContentSize().testTag("timeline-turn-summary-${presentation.item.id}"),
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
@@ -1753,7 +1756,7 @@ private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
             Surface(
                 modifier = Modifier.widthIn(max = 620.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(7.dp),
+                shape = RoundedCornerShape(CodexRadius.card),
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     SelectionContainer { Text(item.body, style = MaterialTheme.typography.bodyLarge) }
@@ -1862,7 +1865,7 @@ private fun FileChangesTool(item: TimelineItem, modifier: Modifier) {
     }
     Surface(
         modifier = modifier.animateContentSize().testTag("file-changes-${item.id}"),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
@@ -1935,7 +1938,7 @@ private fun FileChangeBlock(change: FileChangeSummary) {
                 overflow = TextOverflow.Ellipsis,
             )
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(CodexRadius.small),
                 color = MaterialTheme.colorScheme.surface,
             ) {
                 Text(
@@ -2019,7 +2022,7 @@ private fun ExpandableTool(
     }
     Surface(
         modifier = modifier.animateContentSize().testTag("timeline-tool-$expansionKey"),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column {
@@ -2155,7 +2158,7 @@ private fun RemoteImageAttachment(
     val context = LocalContext.current
     when {
         state?.isLoading == true -> Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Row(
@@ -2177,7 +2180,7 @@ private fun RemoteImageAttachment(
         }
         state == null -> Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Row(
@@ -2202,7 +2205,7 @@ private fun RemoteImageAttachment(
         }
         state.error != null -> Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Row(
@@ -2244,7 +2247,7 @@ private fun RemoteImageAttachment(
                             bitmap = bitmap,
                             contentDescription = reference.label,
                             modifier = Modifier.fillMaxWidth().height(previewHeight)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(CodexRadius.card))
                                 .clickable { launchRemoteFile(context, asset, share = false) }
                                 .testTag("remote-image-${reference.remotePath}"),
                             contentScale = ContentScale.Fit,
@@ -2306,7 +2309,7 @@ private fun RemoteFileLink(
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
             .testTag("remote-file-${reference.remotePath}"),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(
@@ -2885,8 +2888,9 @@ private fun Composer(
                 )
             }
             Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(7.dp),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp)
+                    .padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
+                shape = RoundedCornerShape(CodexRadius.panel),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 shadowElevation = 2.dp,
@@ -2900,7 +2904,7 @@ private fun Composer(
                         ) {
                             Box {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(CodexRadius.small),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.clickable { connectionMenuOpen = true },
                                 ) {
@@ -2962,7 +2966,7 @@ private fun Composer(
                                 }
                             }
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(CodexRadius.small),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable(onClick = onOpenProjectPicker),
                             ) {
@@ -2993,7 +2997,7 @@ private fun Composer(
                         ) {
                             attachments.forEach { attachment ->
                                 Surface(
-                                    shape = RoundedCornerShape(5.dp),
+                                    shape = RoundedCornerShape(CodexRadius.small),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                 ) {
                                     Row(
@@ -3028,7 +3032,7 @@ private fun Composer(
                         ) {
                             fileAttachments.forEach { attachment ->
                                 Surface(
-                                    shape = RoundedCornerShape(5.dp),
+                                    shape = RoundedCornerShape(CodexRadius.small),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                 ) {
                                     Row(
@@ -3258,7 +3262,7 @@ private fun Composer(
                         val showStop = state.isTurnRunning && !hasDraft
                         Surface(
                             modifier = Modifier.size(34.dp),
-                            shape = if (showStop) RoundedCornerShape(11.dp) else CircleShape,
+                            shape = if (showStop) RoundedCornerShape(CodexRadius.card) else CircleShape,
                             color = MaterialTheme.colorScheme.primary,
                         ) {
                             IconButton(
@@ -3531,7 +3535,7 @@ private fun ProjectPickerDialog(
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(CodexRadius.panel),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                 ) {
@@ -3667,7 +3671,7 @@ private fun ProjectPickerAction(
     }
     Surface(
         modifier = modifier.height(62.dp).clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(CodexRadius.card),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
     ) {
@@ -3878,9 +3882,9 @@ private fun GoalBar(
     onClear: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp)
+        modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp)
             .animateContentSize()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .padding(horizontal = CodexSpacing.pageGutter, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -4792,7 +4796,7 @@ private fun CompactComposerMenuButton(
     }
     Row(
         modifier = modifier.height(32.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(CodexRadius.small))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4833,7 +4837,7 @@ private fun GoalModeIndicator(
 ) {
     Row(
         modifier = modifier.height(32.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(CodexRadius.small))
             .clickable(onClick = onClear)
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4919,8 +4923,9 @@ private fun ComposerSuggestionPopup(
     onMention: (ComposerMentionOption) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().widthIn(max = 836.dp).padding(horizontal = 12.dp),
-        shape = RoundedCornerShape(7.dp),
+        modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp)
+            .padding(horizontal = CodexSpacing.pageGutter),
+        shape = RoundedCornerShape(CodexRadius.panel),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 5.dp,
@@ -5112,7 +5117,8 @@ private fun ApprovalDialog(
                         question.options.forEach { option ->
                             val selected = answers[question.id] == option
                             Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
+                                modifier = Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(CodexRadius.small))
                                     .selectable(selected = selected, onClick = { answers[question.id] = option })
                                     .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                                     .padding(10.dp),
@@ -5132,7 +5138,10 @@ private fun ApprovalDialog(
                         )
                     }
                 } else {
-                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(5.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(CodexRadius.card),
+                    ) {
                         SelectionContainer {
                             Text(approval.detail, Modifier.fillMaxWidth().padding(10.dp), style = MonoText)
                         }
@@ -5216,7 +5225,10 @@ private fun RemoteDeviceLoginDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("在浏览器中打开登录页并输入设备码。完成后此窗口会自动关闭。")
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(5.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(CodexRadius.card),
+                ) {
                     SelectionContainer {
                         Text(
                             login.userCode,
@@ -5253,7 +5265,10 @@ internal fun HostKeyConfirmationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(host, style = MaterialTheme.typography.titleMedium)
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(5.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(CodexRadius.card),
+                ) {
                     SelectionContainer {
                         Text(fingerprint, Modifier.fillMaxWidth().padding(12.dp), style = MonoText)
                     }

@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.RemoteConfigSnapshot
+import com.codex.remote.ui.theme.CodexRadius
+import com.codex.remote.ui.theme.CodexSpacing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,7 +157,7 @@ private fun RemoteSettingsForm(
     Column(modifier.verticalScroll(rememberScrollState())) {
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(CodexRadius.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -176,7 +178,7 @@ private fun RemoteSettingsForm(
             options = (state.models.map { it.id } + model).filter { it.isNotBlank() }.distinct(),
             onSelect = { model = it },
         )
-        HorizontalDivider(Modifier.padding(start = 20.dp))
+        HorizontalDivider(Modifier.padding(start = CodexSpacing.pageGutter))
         DropdownSetting(
             title = "推理强度",
             value = reasoningLabel(reasoning),
@@ -184,7 +186,7 @@ private fun RemoteSettingsForm(
             optionLabel = ::reasoningLabel,
             onSelect = { reasoning = it },
         )
-        HorizontalDivider(Modifier.padding(start = 20.dp))
+        HorizontalDivider(Modifier.padding(start = CodexSpacing.pageGutter))
         DropdownSetting(
             title = "审批策略",
             value = approvalLabel(approval),
@@ -192,7 +194,7 @@ private fun RemoteSettingsForm(
             optionLabel = ::approvalLabel,
             onSelect = { approval = it },
         )
-        HorizontalDivider(Modifier.padding(start = 20.dp))
+        HorizontalDivider(Modifier.padding(start = CodexSpacing.pageGutter))
         DropdownSetting(
             title = "沙箱模式",
             value = sandboxLabel(sandbox),
@@ -211,7 +213,7 @@ private fun RemoteSettingsForm(
                 webSearch = it
             },
         )
-        HorizontalDivider(Modifier.padding(start = 20.dp))
+        HorizontalDivider(Modifier.padding(start = CodexSpacing.pageGutter))
         SwitchSetting(
             title = "记忆（features.memories）",
             subtitle = null,
@@ -220,7 +222,8 @@ private fun RemoteSettingsForm(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 8.dp),
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = CodexSpacing.pageGutter, top = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -234,7 +237,7 @@ private fun RemoteSettingsForm(
         if (mcpState.isEmpty()) {
             Text(
                 "远端未配置 MCP 服务",
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -254,7 +257,7 @@ private fun RemoteSettingsForm(
         if (pluginState.isEmpty()) {
             Text(
                 "远端未安装插件",
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -272,7 +275,8 @@ private fun RemoteSettingsForm(
 
         SettingsSectionLabel("项目信任")
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = CodexSpacing.pageGutter, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("已信任项目", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -286,7 +290,8 @@ private fun RemoteSettingsForm(
         state.remoteConfigError?.let {
             Text(
                 it,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -295,7 +300,7 @@ private fun RemoteSettingsForm(
         Button(
             onClick = { onSave(edited) },
             enabled = changed && !state.isRemoteConfigSaving,
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth().padding(CodexSpacing.pageGutter),
         ) {
             if (state.isRemoteConfigSaving) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -318,7 +323,7 @@ private fun DropdownSetting(
     Box {
         Row(
             modifier = Modifier.fillMaxWidth().clickable { expanded = true }
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = CodexSpacing.pageGutter, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -353,7 +358,8 @@ private fun SwitchSetting(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = CodexSpacing.pageGutter, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
