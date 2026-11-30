@@ -151,6 +151,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onRejectHostKey = viewModel::rejectPendingHostKey,
             onDismissNotice = viewModel::clearNotice,
             onFetchRemoteAsset = viewModel::requestRemoteAsset,
+            onLoadComposerCatalog = viewModel::loadComposerCatalogIfNeeded,
         )
             }
         }

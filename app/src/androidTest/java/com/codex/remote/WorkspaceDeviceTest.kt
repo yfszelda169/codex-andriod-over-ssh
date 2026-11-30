@@ -1,6 +1,10 @@
 package com.codex.remote
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.View
@@ -56,7 +60,9 @@ import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.ui.screens.WorkspaceScreen
+import com.codex.remote.ui.screens.readComposerImageAttachment
 import com.codex.remote.ui.theme.CodexRemoteTheme
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -570,6 +576,34 @@ val answer = 42
                     onFetchRemoteAsset = { _, _ -> },
                 )
             }
+        }
+    }
+
+    @Test
+    fun composerImageAttachmentIsCompressedBeforeUpload() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val source = File(context.cacheDir, "composer-image-compression-test.jpg")
+        val bitmap = Bitmap.createBitmap(4_000, 3_000, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).apply {
+            drawColor(Color.rgb(20, 90, 180))
+            drawCircle(2_000f, 1_500f, 1_200f, android.graphics.Paint().apply {
+                color = Color.rgb(240, 120, 40)
+            })
+        }
+        try {
+            source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            bitmap.recycle()
+
+            val attachment = readComposerImageAttachment(
+                context = context,
+                uri = Uri.fromFile(source),
+                dataSaver = true,
+            )
+
+            assertTrue(attachment.dataUrl.startsWith("data:image/"))
+            assertTrue(attachment.sizeBytes in 1 until source.length().toInt())
+        } finally {
+            source.delete()
         }
     }
 }

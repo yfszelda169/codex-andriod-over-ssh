@@ -11,6 +11,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.TypedValue
+import android.webkit.MimeTypeMap
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -235,6 +236,7 @@ private data class RemoteAssetUiContext(
     val platform: RemotePlatform = RemotePlatform.AUTO,
     val assets: Map<String, RemoteAssetState> = emptyMap(),
     val autoFetchImages: Boolean = true,
+    val dataSaverActive: Boolean = false,
     val onFetch: (String, Boolean) -> Unit = { _, _ -> },
     val onOpenFile: (RemoteFileReference) -> Unit = {},
 )
@@ -296,6 +298,7 @@ fun WorkspaceScreen(
     onRejectHostKey: () -> Unit,
     onDismissNotice: () -> Unit,
     onFetchRemoteAsset: (String, Boolean) -> Unit,
+    onLoadComposerCatalog: () -> Unit = {},
 ) {
     val drawerState = androidx.compose.material3.rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -347,6 +350,7 @@ fun WorkspaceScreen(
                     showMenu = false,
                     onMenu = {},
                     onSend = onSend,
+                    onLoadComposerCatalog = onLoadComposerCatalog,
                     onComposerSubmissionRestored = onComposerSubmissionRestored,
                     onReconnect = onReconnect,
                     onStop = onStop,
@@ -431,6 +435,7 @@ fun WorkspaceScreen(
                     showMenu = true,
                     onMenu = { scope.launch { drawerState.open() } },
                     onSend = onSend,
+                    onLoadComposerCatalog = onLoadComposerCatalog,
                     onComposerSubmissionRestored = onComposerSubmissionRestored,
                     onReconnect = onReconnect,
                     onStop = onStop,
@@ -872,6 +877,7 @@ private fun WorkspaceContent(
     showMenu: Boolean,
     onMenu: () -> Unit,
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
+    onLoadComposerCatalog: () -> Unit,
     onComposerSubmissionRestored: () -> Unit,
     onReconnect: () -> Unit,
     onStop: () -> Unit,
@@ -926,6 +932,7 @@ private fun WorkspaceContent(
         platform = state.activeConnection?.platform ?: RemotePlatform.AUTO,
         assets = state.remoteAssets,
         autoFetchImages = state.shouldAutoFetchRemoteImages,
+        dataSaverActive = state.isDataSaverActive,
         onFetch = onFetchRemoteAsset,
         onOpenFile = { reference ->
             selectedRemoteFile = reference
@@ -1051,6 +1058,7 @@ private fun WorkspaceContent(
                             Composer(
                                 state = state,
                                 onSend = onSend,
+                                onLoadComposerCatalog = onLoadComposerCatalog,
                                 onComposerSubmissionRestored = onComposerSubmissionRestored,
                                 onStop = onStop,
                                 onCompactThread = onCompactThread,
@@ -2156,6 +2164,7 @@ private fun RemoteImageAttachment(
     onRetry: () -> Unit,
 ) {
     val context = LocalContext.current
+    val dataSaverActive = LocalRemoteAssetUiContext.current.dataSaverActive
     when {
         state?.isLoading == true -> Surface(
             shape = RoundedCornerShape(CodexRadius.card),
@@ -2231,10 +2240,11 @@ private fun RemoteImageAttachment(
         }
         state.asset != null -> {
             val asset = state.asset
-            var image by remember(asset.localPath) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(asset.localPath) {
+            var image by remember(asset.localPath, dataSaverActive) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(asset.localPath, dataSaverActive) {
                 image = withContext(Dispatchers.IO) {
-                    decodeSampledRemoteImage(asset.localPath)?.asImageBitmap()
+                    val maxDimension = if (dataSaverActive) 1_536 else 2_048
+                    decodeSampledRemoteImage(asset.localPath, maxDimension)?.asImageBitmap()
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -2281,12 +2291,12 @@ private fun RemoteImageAttachment(
     }
 }
 
-private fun decodeSampledRemoteImage(path: String): Bitmap? {
+private fun decodeSampledRemoteImage(path: String, maxDimension: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sampleSize = 1
-    while (bounds.outWidth / sampleSize > 2_048 || bounds.outHeight / sampleSize > 2_048) {
+    while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
         sampleSize *= 2
     }
     return runCatching {
@@ -2578,6 +2588,7 @@ private fun String.isEscapedAt(index: Int): Boolean {
 private fun Composer(
     state: AppUiState,
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
+    onLoadComposerCatalog: () -> Unit,
     onComposerSubmissionRestored: () -> Unit,
     onStop: () -> Unit,
     onCompactThread: () -> Unit,
@@ -2625,7 +2636,15 @@ private fun Composer(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         composerScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { readComposerImageAttachment(context, uri) } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    readComposerImageAttachment(
+                        context = context,
+                        uri = uri,
+                        dataSaver = state.isDataSaverActive,
+                    )
+                }
+            }
             result.onSuccess { attachment ->
                 attachments = (attachments + attachment).takeLast(MAX_COMPOSER_IMAGES)
                 attachmentError = null
@@ -2678,6 +2697,11 @@ private fun Composer(
     val addMenuPlugins = state.plugins.filter { it.enabled }
     val planModeAvailable = state.collaborationModes.any { it.mode == "plan" }
     val trigger = findComposerTrigger(text.text, text.selection.start)
+    LaunchedEffect(trigger?.kind, addMenuOpen, cwd) {
+        if (trigger?.kind == ComposerTriggerKind.MENTION || addMenuOpen) {
+            onLoadComposerCatalog()
+        }
+    }
     val inlineGoalObjective = extractGoalSlashObjective(text.text)?.takeIf(String::isNotBlank)
     val allSlashCommands = (
         desktopSlashCommands(hasThread = state.selectedThreadId != null) +
@@ -3007,7 +3031,11 @@ private fun Composer(
                                         Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(5.dp))
                                         Text(
-                                            attachment.displayName,
+                                            if (attachment.sizeBytes > 0) {
+                                                "${attachment.displayName} · ${formatAttachmentSize(attachment.sizeBytes.toLong())}"
+                                            } else {
+                                                attachment.displayName
+                                            },
                                             modifier = Modifier.widthIn(max = 140.dp),
                                             style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1,
@@ -5304,10 +5332,12 @@ private fun String.displayEffort(): String = when (lowercase()) {
     }
 }
 
-private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerImageAttachment {
+internal fun readComposerImageAttachment(
+    context: Context,
+    uri: Uri,
+    dataSaver: Boolean,
+): ComposerImageAttachment {
     val resolver = context.contentResolver
-    val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("image/") }
-        ?: throw IllegalArgumentException("仅支持图片附件")
     var displayName = "image"
     var declaredSize: Long? = null
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -5318,32 +5348,119 @@ private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerIma
             if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
         }
     }
+    val extension = displayName.substringAfterLast('.', "")
+        .ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('.', "") }
+    val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("image/") }
+        ?: MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(extension.lowercase())
+            ?.takeIf { it.startsWith("image/") }
+        ?: throw IllegalArgumentException("仅支持图片附件")
     if (declaredSize != null && declaredSize!! > MAX_COMPOSER_IMAGE_BYTES) {
         throw IllegalArgumentException("图片不能超过 20 MB")
     }
-    val bytes = ByteArrayOutputStream().use { output ->
+    val source = File.createTempFile("composer_image_", ".source", context.cacheDir)
+    try {
         val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("无法读取所选图片")
-        input.use { source ->
-            val buffer = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val read = source.read(buffer)
-                if (read < 0) break
-                if (read == 0) continue
-                total += read
-                if (total > MAX_COMPOSER_IMAGE_BYTES) {
-                    throw IllegalArgumentException("图片不能超过 20 MB")
+        var total = 0L
+        input.use { inputStream ->
+            source.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > MAX_COMPOSER_IMAGE_BYTES) {
+                        throw IllegalArgumentException("图片不能超过 20 MB")
+                    }
+                    output.write(buffer, 0, read)
                 }
-                output.write(buffer, 0, read)
             }
         }
-        output.toByteArray()
+        if (total <= 0L) throw IllegalArgumentException("所选图片为空")
+
+        val maxDimension = if (dataSaver) {
+            MAX_COMPOSER_IMAGE_DIMENSION_DATA_SAVER
+        } else {
+            MAX_COMPOSER_IMAGE_DIMENSION
+        }
+        val originalLimit = if (dataSaver) 768_000L else 1_500_000L
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(source.absolutePath, bounds)
+        val dimensionsFit = bounds.outWidth in 1..maxDimension && bounds.outHeight in 1..maxDimension
+        if (mimeType == "image/gif" ||
+            (total <= originalLimit && dimensionsFit)
+        ) {
+            val bytes = source.readBytes()
+            return composerImageAttachment(displayName, mimeType, bytes)
+        }
+
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            if (total <= MAX_COMPOSER_IMAGE_FALLBACK_BYTES) {
+                return composerImageAttachment(displayName, mimeType, source.readBytes())
+            }
+            throw IllegalArgumentException("无法读取图片尺寸，请换一张图片")
+        }
+        val sampleSize = composerImageSampleSize(
+            width = bounds.outWidth,
+            height = bounds.outHeight,
+            maxDimension = maxDimension,
+        )
+        val bitmap = BitmapFactory.decodeFile(
+            source.absolutePath,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            },
+        ) ?: run {
+            if (total <= MAX_COMPOSER_IMAGE_FALLBACK_BYTES) {
+                return composerImageAttachment(displayName, mimeType, source.readBytes())
+            }
+            throw IllegalArgumentException("无法压缩图片，请换一张图片")
+        }
+        val format = when (mimeType) {
+            "image/png" -> Bitmap.CompressFormat.PNG
+            "image/webp" -> Bitmap.CompressFormat.WEBP
+            else -> Bitmap.CompressFormat.JPEG
+        }
+        val quality = if (dataSaver) 78 else 86
+        val encoded = ByteArrayOutputStream().use { output ->
+            bitmap.compress(format, quality, output)
+            output.toByteArray()
+        }
+        bitmap.recycle()
+        if (encoded.isEmpty()) {
+            throw IllegalArgumentException("无法压缩图片，请换一张图片")
+        }
+        val encodedMimeType = when (format) {
+            Bitmap.CompressFormat.PNG -> "image/png"
+            Bitmap.CompressFormat.WEBP -> "image/webp"
+            else -> "image/jpeg"
+        }
+        return composerImageAttachment(displayName, encodedMimeType, encoded)
+    } finally {
+        runCatching { source.delete() }
     }
-    return ComposerImageAttachment(
-        displayName = displayName,
-        mimeType = mimeType,
-        dataUrl = "data:$mimeType;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}",
-    )
+}
+
+private fun composerImageAttachment(
+    displayName: String,
+    mimeType: String,
+    bytes: ByteArray,
+): ComposerImageAttachment = ComposerImageAttachment(
+    displayName = displayName,
+    mimeType = mimeType,
+    dataUrl = "data:$mimeType;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}",
+    sizeBytes = bytes.size,
+)
+
+internal fun composerImageSampleSize(width: Int, height: Int, maxDimension: Int): Int {
+    if (width <= 0 || height <= 0 || maxDimension <= 0) return 1
+    var sampleSize = 1
+    while (width / sampleSize > maxDimension || height / sampleSize > maxDimension) {
+        sampleSize *= 2
+    }
+    return sampleSize
 }
 
 private fun readComposerFileAttachment(
@@ -5410,3 +5527,6 @@ private fun formatAttachmentSize(bytes: Long): String = when {
 private const val MAX_COMPOSER_IMAGES = 4
 private const val MAX_COMPOSER_FILES = 5
 private const val MAX_COMPOSER_IMAGE_BYTES = 20 * 1024 * 1024
+private const val MAX_COMPOSER_IMAGE_FALLBACK_BYTES = 4L * 1024 * 1024
+private const val MAX_COMPOSER_IMAGE_DIMENSION = 2_048
+private const val MAX_COMPOSER_IMAGE_DIMENSION_DATA_SAVER = 1_536

@@ -219,4 +219,11 @@ val block = "${'$'}stillRaw${'$'}"
         assertEquals(1, completed[1].processItems.size)
         assertEquals("处理过程", completed.last().item.title)
     }
+
+    @Test
+    fun largeComposerImagesAreDownsampledBeforeUpload() {
+        assertEquals(4, composerImageSampleSize(width = 4_000, height = 3_000, maxDimension = 1_536))
+        assertEquals(2, composerImageSampleSize(width = 4_000, height = 3_000, maxDimension = 2_048))
+        assertEquals(1, composerImageSampleSize(width = 1_000, height = 800, maxDimension = 2_048))
+    }
 }

@@ -540,8 +540,9 @@ class CodexRpcClient(
         threadId: String,
         cwd: String,
         historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+        itemsView: String = "full",
     ): RemoteThreadSession = try {
-        resumeThreadPaginated(threadId, cwd, historyPageSize)
+        resumeThreadPaginated(threadId, cwd, historyPageSize, itemsView)
     } catch (error: RpcException) {
         if (!error.isHistoryPaginationUnavailable()) throw error
         resumeThreadLegacy(threadId, cwd)
@@ -551,10 +552,17 @@ class CodexRpcClient(
         threadId: String,
         cwd: String,
         historyPageSize: Int,
+        itemsView: String,
     ): RemoteThreadSession {
         val result = request(
             "thread/resume",
-            threadResumeParams(threadId, cwd, paginated = true, historyPageSize = historyPageSize),
+            threadResumeParams(
+                threadId = threadId,
+                cwd = cwd,
+                paginated = true,
+                historyPageSize = historyPageSize,
+                itemsView = itemsView,
+            ),
         )
         val thread = result.obj("thread")
         val initialPage = result.obj("initialTurnsPage")
@@ -624,10 +632,11 @@ class CodexRpcClient(
         threadId: String,
         cursor: String,
         historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+        itemsView: String = "full",
     ): RemoteThreadHistoryPage {
         val result = request(
             "thread/turns/list",
-            threadTurnsListParams(threadId, cursor, historyPageSize),
+            threadTurnsListParams(threadId, cursor, historyPageSize, itemsView),
         )
         return RemoteThreadHistoryPage(
             timeline = parseTurnsTimeline(result.array("data")),
@@ -1012,6 +1021,7 @@ class CodexRpcClient(
             cwd: String,
             paginated: Boolean,
             historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+            itemsView: String = "full",
         ): JsonObject = buildJsonObject {
             put("threadId", threadId)
             if (cwd.isNotBlank()) put("cwd", cwd)
@@ -1020,7 +1030,7 @@ class CodexRpcClient(
                 put("initialTurnsPage", buildJsonObject {
                     put("limit", historyPageSize)
                     put("sortDirection", "desc")
-                    put("itemsView", "full")
+                    put("itemsView", itemsView)
                 })
             }
         }
@@ -1029,12 +1039,13 @@ class CodexRpcClient(
             threadId: String,
             cursor: String,
             historyPageSize: Int = THREAD_HISTORY_PAGE_SIZE,
+            itemsView: String = "full",
         ): JsonObject = buildJsonObject {
             put("threadId", threadId)
             put("cursor", cursor)
             put("limit", historyPageSize)
             put("sortDirection", "desc")
-            put("itemsView", "full")
+            put("itemsView", itemsView)
         }
 
         internal fun parseTurnsTimeline(

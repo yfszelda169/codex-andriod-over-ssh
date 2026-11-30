@@ -244,6 +244,7 @@ data class ComposerImageAttachment(
     val displayName: String,
     val mimeType: String,
     val dataUrl: String,
+    val sizeBytes: Int = 0,
 )
 
 data class RemoteServerInfo(
@@ -513,6 +514,7 @@ data class AppUiState(
     val projectFolderCreateError: String? = null,
     val isComposerCatalogLoading: Boolean = false,
     val composerCatalogError: String? = null,
+    val composerCatalogCwd: String? = null,
     val selectedProjectPath: String? = null,
     val selectedThreadId: String? = null,
     val threadGoal: ThreadGoal? = null,

@@ -61,6 +61,7 @@ import com.codex.remote.domain.dataSaverThreadPageSize
 import com.codex.remote.domain.validationIssues
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,6 +93,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var didLoadInitialState = false
     private var activeTurnStartedAtMs: Long? = null
     private var activeTurnUserItemId: String? = null
+    private var refreshThreadsJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -401,8 +403,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     projects = emptyList(),
                     skills = emptyList(),
                     plugins = emptyList(),
-                    isComposerCatalogLoading = true,
+                    isComposerCatalogLoading = false,
                     composerCatalogError = null,
+                    composerCatalogCwd = null,
                     selectedProjectPath = null,
                     selectedThreadId = null,
                     threadGoal = null,
@@ -463,13 +466,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         pageSize = dataSaverPageSize,
                     )
                 }
-                val archivedThreads = if (dataSaverActive) {
-                    emptyList()
-                } else {
-                    runCatching {
-                        withTimeout(30_000) { client.listArchivedThreads() }
-                    }.getOrDefault(emptyList())
-                }
                 val collaborationModes = runCatching {
                     withTimeout(20_000) { client.listCollaborationModes() }
                 }.getOrDefault(emptyList())
@@ -488,8 +484,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     server = server,
                     account = account,
                     models = models,
-                    threads = threads.withoutArchivedThreads(archivedThreads),
-                    archivedThreads = archivedThreads,
+                    threads = threads,
+                    archivedThreads = emptyList(),
                     collaborationModes = collaborationModes,
                     permissionProfiles = permissionProfiles,
                 )
@@ -521,8 +517,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         projects = projects,
                         skills = emptyList(),
                         plugins = emptyList(),
-                        isComposerCatalogLoading = true,
+                        isComposerCatalogLoading = false,
                         composerCatalogError = null,
+                        composerCatalogCwd = null,
                         selectedProjectPath = null,
                         isRestoringLastConnection = false,
                         startupFailure = false,
@@ -548,7 +545,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (_state.value.showOnboarding) {
                     openOnboardingRootPicker()
                 }
-                refreshComposerCatalog()
             }.onFailure { error ->
                 rpc?.close()
                 rpc = null
@@ -724,6 +720,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun disconnectInternal(clearActive: Boolean) {
         if (clearActive) reconnectRestore = null
+        refreshThreadsJob?.cancel()
+        refreshThreadsJob = null
         eventJob?.cancel()
         eventJob = null
         rpc?.close()
@@ -738,6 +736,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 isArchivedThreadsLoading = false,
                 archivedThreadsError = null,
                 projects = if (clearActive) emptyList() else it.projects,
+                skills = emptyList(),
+                plugins = emptyList(),
+                composerCatalogError = null,
+                composerCatalogCwd = null,
                 selectedProjectPath = if (clearActive) null else it.selectedProjectPath,
                 selectedThreadId = null,
                 threadGoal = null,
@@ -874,15 +876,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     reviewThreadId = null,
                 )
             }
+            val historyItemsView = if (_state.value.isDataSaverActive) "summary" else "full"
             val session = runCatching {
                 if (_state.value.isDataSaverActive) {
                     client.resumeThread(
                         thread.id,
                         thread.cwd,
                         historyPageSize = _state.value.dataSaverHistoryTurns,
+                        itemsView = historyItemsView,
                     )
                 } else {
-                    client.resumeThread(thread.id, thread.cwd)
+                    client.resumeThread(thread.id, thread.cwd, itemsView = historyItemsView)
                 }
             }
                 .getOrElse { error ->
@@ -983,15 +987,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val consumedCursors = snapshot.consumedHistoryCursors + cursor
+            val historyItemsView = if (_state.value.isDataSaverActive) "summary" else "full"
             runCatching {
                 val page = if (_state.value.isDataSaverActive) {
                     client.loadOlderThreadHistory(
                         threadId,
                         cursor,
                         historyPageSize = _state.value.dataSaverHistoryTurns,
+                        itemsView = historyItemsView,
                     )
                 } else {
-                    client.loadOlderThreadHistory(threadId, cursor)
+                    client.loadOlderThreadHistory(
+                        threadId,
+                        cursor,
+                        itemsView = historyItemsView,
+                    )
                 }
                 page.let { page ->
                     page.copy(
@@ -2466,7 +2476,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     AppServerEvent.AccountChanged -> refreshRemoteAccount()
                     AppServerEvent.ThreadsChanged -> refreshThreads()
-                    AppServerEvent.SkillsChanged -> refreshComposerCatalog(forceReload = true)
+                    AppServerEvent.SkillsChanged -> {
+                        if (_state.value.composerCatalogCwd != null) {
+                            refreshComposerCatalog(forceReload = true)
+                        }
+                    }
                     is AppServerEvent.GoalUpdated -> _state.update { state ->
                         if (state.selectedThreadId == event.threadId) {
                             state.copy(threadGoal = event.goal, isGoalLoading = false, goalError = null)
@@ -2715,7 +2729,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.activeConnection == null) return
         val firstPageOnly = _state.value.isDataSaverActive && !_state.value.dataSaverLoadAllThreads
         val pageSize = _state.value.dataSaverThreadPageSize
-        viewModelScope.launch {
+        refreshThreadsJob?.cancel()
+        refreshThreadsJob = viewModelScope.launch {
+            delay(350)
             runCatching {
                 client.listThreads(
                     firstPageOnly = firstPageOnly,
@@ -2815,9 +2831,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun loadComposerCatalogIfNeeded() {
+        val state = _state.value
+        if (state.isComposerCatalogLoading) return
+        val cwd = state.composerCatalogCwdForRequest()
+        if (state.composerCatalogCwd == cwd && state.composerCatalogError == null) return
+        refreshComposerCatalog()
+    }
+
     private fun refreshComposerCatalog(forceReload: Boolean = false) {
         val client = rpc ?: return
-        val cwds = _state.value.projects.map { it.path }.filter(String::isNotBlank)
+        val cwd = _state.value.composerCatalogCwdForRequest()
+        val cwds = listOf(cwd)
         _state.update { it.copy(isComposerCatalogLoading = true, composerCatalogError = null) }
         viewModelScope.launch {
             val catalog = loadComposerCatalog(client, cwds, forceReload)
@@ -2827,6 +2852,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     plugins = catalog.plugins,
                     isComposerCatalogLoading = false,
                     composerCatalogError = catalog.error,
+                    composerCatalogCwd = if (catalog.error == null) cwd else null,
                 )
             }
         }
@@ -3036,6 +3062,14 @@ private fun RemoteModel.supports(effort: String): Boolean =
 private fun RemoteModel.preferredReasoningEffort(): String? =
     defaultReasoningEffort?.takeIf(::supports)
         ?: supportedReasoningEfforts.firstOrNull()?.value
+
+private fun AppUiState.composerCatalogCwdForRequest(): String =
+    threads.firstOrNull { it.id == selectedThreadId }
+        ?.cwd
+        ?.takeIf(String::isNotBlank)
+        ?: selectedProjectPath?.takeIf(String::isNotBlank)
+        ?: projectRoot.takeIf(String::isNotBlank)
+        ?: "/"
 
 private fun AppUiState.defaultCollaborationMode(): String =
     collaborationModes.firstOrNull { it.mode == "default" }?.mode
