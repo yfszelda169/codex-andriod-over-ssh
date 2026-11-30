@@ -120,7 +120,10 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(
+            Modifier.fillMaxSize().padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
             SettingsSectionLabel("连接")
             SettingsRow(
                 icon = { Icon(Icons.Outlined.Computer, contentDescription = null, modifier = Modifier.size(22.dp)) },
@@ -196,6 +199,7 @@ fun SettingsScreen(
                     ?: "未连接",
                 onClick = null,
             )
+            Spacer(Modifier.height(24.dp))
         }
     }
 
