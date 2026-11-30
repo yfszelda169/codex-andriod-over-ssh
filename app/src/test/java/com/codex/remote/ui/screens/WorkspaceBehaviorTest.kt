@@ -197,9 +197,9 @@ val block = "${'$'}stillRaw${'$'}"
     }
 
     @Test
-    fun completedTurnsHideIntermediateProcess() {
+    fun completedTurnsCollapseProcessIntoOneSummary() {
         val timeline = listOf(
-            TimelineItem("user-1", TimelineKind.USER, body = "first"),
+            TimelineItem("user-1", TimelineKind.USER, body = "first", durationMs = 65_000),
             TimelineItem("old-process", TimelineKind.TOOL, body = "old"),
             TimelineItem("answer-1", TimelineKind.AGENT, body = "first answer"),
             TimelineItem("user-2", TimelineKind.USER, body = "second"),
@@ -207,12 +207,16 @@ val block = "${'$'}stillRaw${'$'}"
         )
 
         assertEquals(
-            listOf("user-1", "answer-1", "user-2", "current-process"),
-            timeline.visibleForConversation(isTurnRunning = true).map(TimelineItem::id),
+            listOf("user-1", "turn-summary-user-1", "answer-1", "user-2", "current-process"),
+            buildConversationPresentation(timeline, isTurnRunning = true).map { it.item.id },
         )
         assertEquals(
-            listOf("user-1", "answer-1", "user-2"),
-            timeline.visibleForConversation(isTurnRunning = false).map(TimelineItem::id),
+            listOf("user-1", "turn-summary-user-1", "answer-1", "user-2", "turn-summary-user-2"),
+            buildConversationPresentation(timeline, isTurnRunning = false).map { it.item.id },
         )
+        val completed = buildConversationPresentation(timeline, isTurnRunning = false)
+        assertEquals("用时 1 分 5 秒", completed[1].item.title)
+        assertEquals(1, completed[1].processItems.size)
+        assertEquals("处理过程", completed.last().item.title)
     }
 }

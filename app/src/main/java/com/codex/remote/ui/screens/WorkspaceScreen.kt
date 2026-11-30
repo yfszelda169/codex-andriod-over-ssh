@@ -1225,6 +1225,7 @@ private fun ConnectionIndicator(state: AppUiState) {
 internal data class TimelinePresentationItem(
     val item: TimelineItem,
     val sourceItemIds: List<String>,
+    val processItems: List<TimelinePresentationItem> = emptyList(),
 )
 
 private data class HistoryScrollAnchor(val itemId: String, val itemOffset: Int)
@@ -1292,11 +1293,55 @@ internal fun TimelineKind.isIntermediateProcess(): Boolean = when (this) {
     -> false
 }
 
-internal fun List<TimelineItem>.visibleForConversation(isTurnRunning: Boolean): List<TimelineItem> {
-    val lastUserIndex = indexOfLast { it.kind == TimelineKind.USER }
-    return filterIndexed { index, item ->
-        !item.kind.isIntermediateProcess() || (isTurnRunning && index > lastUserIndex)
+internal fun formatTurnDuration(durationMs: Long?): String? = durationMs?.let { raw ->
+    val totalSeconds = (raw / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    if (minutes > 0) "$minutes 分 $seconds 秒" else "$seconds 秒"
+}
+
+internal fun buildConversationPresentation(
+    timeline: List<TimelineItem>,
+    isTurnRunning: Boolean,
+): List<TimelinePresentationItem> {
+    val grouped = groupConsecutiveCommands(timeline)
+    val result = mutableListOf<TimelinePresentationItem>()
+    var currentUser: TimelinePresentationItem? = null
+    val pending = mutableListOf<TimelinePresentationItem>()
+
+    fun flushTurn(running: Boolean) {
+        val process = pending.filter { it.item.kind.isIntermediateProcess() }
+        val finalItems = pending.filterNot { it.item.kind.isIntermediateProcess() }
+        if (process.isNotEmpty() && !running) {
+            val duration = currentUser?.item?.durationMs
+            result += TimelinePresentationItem(
+                item = TimelineItem(
+                    id = "turn-summary-${currentUser?.item?.id ?: process.first().item.id}",
+                    kind = TimelineKind.TOOL,
+                    title = formatTurnDuration(duration)?.let { "用时 $it" } ?: "处理过程",
+                    status = "completed",
+                ),
+                sourceItemIds = process.flatMap { it.sourceItemIds },
+                processItems = process,
+            )
+        } else {
+            result += process
+        }
+        result += finalItems
+        pending.clear()
     }
+
+    grouped.forEach { presentation ->
+        if (presentation.item.kind == TimelineKind.USER) {
+            flushTurn(false)
+            currentUser = presentation
+            result += presentation
+        } else {
+            pending += presentation
+        }
+    }
+    flushTurn(isTurnRunning)
+    return result
 }
 
 @Composable
@@ -1313,7 +1358,7 @@ private fun Conversation(
     val conversationKey = state.selectedThreadId ?: "project:${state.selectedProjectPath.orEmpty()}"
     val scrollScope = rememberCoroutineScope()
     val presentationTimeline = remember(state.timeline, state.isTurnRunning) {
-        groupConsecutiveCommands(state.timeline.visibleForConversation(state.isTurnRunning))
+        buildConversationPresentation(state.timeline, state.isTurnRunning)
     }
     var pendingHistoryAnchor by remember(conversationKey) { mutableStateOf<HistoryScrollAnchor?>(null) }
     var programmaticScroll by remember(conversationKey) { mutableStateOf(false) }
@@ -1568,7 +1613,14 @@ private fun Conversation(
                     Modifier.fillMaxWidth().testTag("timeline-item-${presentation.item.id}"),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    TimelineRow(presentation.item, Modifier.fillMaxWidth().widthIn(max = 820.dp))
+                    if (presentation.processItems.isNotEmpty()) {
+                        TurnProcessSummary(
+                            presentation,
+                            Modifier.fillMaxWidth().widthIn(max = 820.dp),
+                        )
+                    } else {
+                        TimelineRow(presentation.item, Modifier.fillMaxWidth().widthIn(max = 820.dp))
+                    }
                 }
             }
             if (state.isTurnRunning && presentationTimeline.lastOrNull()?.item?.kind != TimelineKind.AGENT) {
@@ -1641,6 +1693,63 @@ private suspend fun LazyListState.scrollToAbsoluteBottom(lastIndex: Int, animate
 
 private const val MAX_BOTTOM_SCROLL_STEPS = 1_000
 private const val BOTTOM_LAYOUT_SETTLE_FRAMES = 8
+
+@Composable
+private fun TurnProcessSummary(
+    presentation: TimelinePresentationItem,
+    modifier: Modifier,
+) {
+    var expanded by remember(presentation.item.id) { mutableStateOf(false) }
+    Surface(
+        modifier = modifier.animateContentSize().testTag("timeline-turn-summary-${presentation.item.id}"),
+        shape = RoundedCornerShape(7.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.SmartToy,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    presentation.item.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    if (expanded) "收起" else "查看过程",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(5.dp))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                    contentDescription = if (expanded) "收起处理过程" else "展开处理过程",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded) {
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    presentation.processItems.forEach { child ->
+                        TimelineRow(child.item, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun TimelineRow(item: TimelineItem, modifier: Modifier) {

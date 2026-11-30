@@ -1,6 +1,7 @@
 package com.codex.remote
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -89,6 +90,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var eventJob: Job? = null
     private var reconnectRestore: ReconnectRestore? = null
     private var didLoadInitialState = false
+    private var activeTurnStartedAtMs: Long? = null
+    private var activeTurnUserItemId: String? = null
 
     init {
         viewModelScope.launch {
@@ -1150,6 +1153,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 isGoal = asGoal,
             )
+            if (!asGoal && steeringThreadId == null) {
+                activeTurnUserItemId = localItemId
+                activeTurnStartedAtMs = null
+            }
             _state.update {
                 it.copy(
                     timeline = it.timeline + userItem,
@@ -2408,20 +2415,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     is AppServerEvent.OutputDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)
                     is AppServerEvent.TurnRunning -> {
                         if (!_state.value.acceptsThreadEvent(event.threadId)) return@collect
+                        if (event.running) {
+                            if (activeTurnStartedAtMs == null) {
+                                activeTurnStartedAtMs = SystemClock.elapsedRealtime()
+                            }
+                            if (activeTurnUserItemId == null) {
+                                activeTurnUserItemId = _state.value.timeline
+                                    .lastOrNull { it.kind == TimelineKind.USER }
+                                    ?.id
+                            }
+                        }
+                        val durationMs = if (!event.running) {
+                            activeTurnStartedAtMs?.let {
+                                (SystemClock.elapsedRealtime() - it).coerceAtLeast(0)
+                            }
+                        } else {
+                            null
+                        }
+                        val completedUserItemId = activeTurnUserItemId
                         _state.update { state ->
+                            val timeline = if (event.running) {
+                                state.timeline
+                            } else {
+                                state.timeline
+                                    .map { item ->
+                                        if (durationMs != null && item.id == completedUserItemId) {
+                                            item.copy(durationMs = durationMs)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                    .withRunningItemsCompleted()
+                            }
                             state.copy(
                                 isTurnRunning = event.running,
                                 activeTurnId = if (event.running) event.turnId else null,
                                 reviewThreadId = if (event.running) state.reviewThreadId else null,
                                 pendingApproval = if (event.running) state.pendingApproval else null,
-                                timeline = if (event.running) {
-                                    state.timeline
-                                } else {
-                                    state.timeline.withRunningItemsCompleted()
-                                },
+                                timeline = timeline,
                             )
                         }
                         if (!event.running) {
+                            activeTurnStartedAtMs = null
+                            activeTurnUserItemId = null
                             refreshThreads()
                         }
                     }
@@ -2642,10 +2678,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val localUserIndex = if (item.kind == TimelineKind.USER) {
             state.timeline.indexOfLast { it.id.startsWith("local-") && it.kind == TimelineKind.USER && it.body == item.body }
         } else -1
+        val previous = when {
+            index >= 0 -> state.timeline[index]
+            localUserIndex >= 0 -> state.timeline[localUserIndex]
+            else -> null
+        }
+        val merged = if (item.kind == TimelineKind.USER && previous?.durationMs != null) {
+            item.copy(durationMs = previous.durationMs)
+        } else {
+            item
+        }
+        if (item.kind == TimelineKind.USER && previous != null && activeTurnUserItemId == previous.id) {
+            activeTurnUserItemId = merged.id
+        }
         if (index < 0 && localUserIndex >= 0) {
-            state.copy(timeline = state.timeline.toMutableList().also { it[localUserIndex] = item })
-        } else if (index < 0) state.copy(timeline = state.timeline + item)
-        else state.copy(timeline = state.timeline.toMutableList().also { it[index] = item })
+            state.copy(timeline = state.timeline.toMutableList().also { it[localUserIndex] = merged })
+        } else if (index < 0) state.copy(timeline = state.timeline + merged)
+        else state.copy(timeline = state.timeline.toMutableList().also { it[index] = merged })
     }
 
     private fun appendDelta(threadId: String?, id: String, delta: String, kind: TimelineKind) = _state.update { state ->
