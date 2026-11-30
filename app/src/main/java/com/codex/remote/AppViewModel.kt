@@ -2508,7 +2508,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 it.copy(
                                     remoteDeviceLogin = null,
                                     isLoginStarting = false,
-                                    notice = event.error ?: "远端 Codex 登录失败",
+                                    notice = event.error?.let(::localizedErrorMessage) ?: "远端 Codex 登录失败",
                                 )
                             }
                         }
@@ -2520,8 +2520,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             _state.update { state ->
                                 state.copy(
                                     connectionStatus = ConnectionStatus.ERROR,
-                                    connectionMessage = event.message,
-                                    notice = event.message,
+                                    connectionMessage = localizedErrorMessage(event.message),
+                                    notice = localizedErrorMessage(event.message),
                                     pendingApproval = null,
                                     isTurnRunning = false,
                                     activeTurnId = null,
@@ -2536,9 +2536,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             _state.update { state ->
                                 when {
-                                    event.threadId == null -> state.copy(notice = event.message)
+                                    event.threadId == null -> state.copy(notice = localizedErrorMessage(event.message))
                                     state.acceptsThreadEvent(event.threadId) -> state.copy(
-                                        notice = event.message,
+                                        notice = localizedErrorMessage(event.message),
                                         isTurnRunning = false,
                                         activeTurnId = null,
                                         reviewThreadId = null,
@@ -2550,12 +2550,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    is AppServerEvent.Warning -> _state.update { it.copy(notice = event.message) }
+                    is AppServerEvent.Warning -> _state.update {
+                        it.copy(notice = localizedErrorMessage(event.message))
+                    }
                     is AppServerEvent.Diagnostic -> {
                         if (event.message.contains("not found", ignoreCase = true) ||
                             event.message.contains("not recognized", ignoreCase = true)
                         ) {
-                            _state.update { it.copy(notice = "远端登录 shell 找不到 codex 命令：${event.message}") }
+                            _state.update { it.copy(notice = localizedErrorMessage(event.message)) }
                         }
                     }
                 }
@@ -2818,26 +2820,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .mapNotNull { it.message }
             .firstOrNull { it.isNotBlank() }
             ?: error::class.java.simpleName
-        return when {
-            message.contains("not logged in", ignoreCase = true) ||
-                message.contains("OpenAI authentication", ignoreCase = true) ->
-                "远端 Codex 尚未登录。请在应用中登录，或在远端运行 codex login。"
-            message.contains("auth", ignoreCase = true) -> "SSH 认证失败，请检查用户名和凭据。$message"
-            message.contains("ENETUNREACH", ignoreCase = true) ||
-                message.contains("network is unreachable", ignoreCase = true) ||
-                message.contains("no route to host", ignoreCase = true) ->
-                "网络不可达。请确认手机与电脑之间的网络连接正常。"
-            message.contains("timed out", ignoreCase = true) -> "连接超时，请检查主机、端口和防火墙。"
-            message.contains("refused", ignoreCase = true) -> "SSH 连接被拒绝，请确认 sshd 正在监听。"
-            message.contains("connection abort", ignoreCase = true) ||
-                message.contains("connection reset", ignoreCase = true) ||
-                message.contains("broken pipe", ignoreCase = true) ||
-            message.contains("connection lost", ignoreCase = true) ||
-            message.contains("not connected", ignoreCase = true) ||
-            message.contains("socket closed", ignoreCase = true) ->
-                "SSH 连接中断（手机休眠或网络切换会断开连接）。请点击重新连接。"
-            else -> message
-        }
+        return localizedErrorMessage(message)
     }
 
     private fun friendlyRemoteAssetError(error: Throwable): String {
