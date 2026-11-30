@@ -1207,7 +1207,7 @@ private fun ThreadHeaderOverflow(
 private fun ConnectionIndicator(state: AppUiState) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         val color = when (state.connectionStatus) {
-            ConnectionStatus.CONNECTED -> MaterialTheme.colorScheme.secondary
+            ConnectionStatus.CONNECTED -> Color(0xFF30D158)
             ConnectionStatus.ERROR -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -1724,12 +1724,7 @@ private fun TurnProcessSummary(
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                 )
-                Text(
-                    if (expanded) "收起" else "查看过程",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(8.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
                     contentDescription = if (expanded) "收起处理过程" else "展开处理过程",
