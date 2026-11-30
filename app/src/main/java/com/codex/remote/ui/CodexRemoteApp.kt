@@ -95,6 +95,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDataSaverMode = viewModel::setDataSaverMode,
                 onSaveCustomDataSaverSettings = viewModel::saveCustomDataSaverSettings,
+                onSetPermissionMode = viewModel::setPermissionMode,
             )
         } else {
             WorkspaceScreen(

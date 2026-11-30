@@ -59,6 +59,7 @@ import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.ConnectionStatus
 import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
+import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.isDataSaverActive
 import androidx.compose.ui.text.font.FontFamily
@@ -80,6 +81,7 @@ fun SettingsScreen(
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetDataSaverMode: (DataSaverMode) -> Unit,
     onSaveCustomDataSaverSettings: (CustomDataSaverSettings) -> Unit,
+    onSetPermissionMode: (PermissionMode) -> Unit,
 ) {
     var showFontSettings by remember { mutableStateOf(false) }
     var showThemeSettings by remember { mutableStateOf(false) }
@@ -92,6 +94,11 @@ fun SettingsScreen(
         state.connectionStatus != ConnectionStatus.CONNECTED -> null
         else -> state.permissionProfiles.allowsFullAccessPermission()
     }
+    val fullAccessEnabled = permissionModeFor(
+        state.selectedPermissionProfile,
+        state.approvalPolicy,
+        state.approvalsReviewer,
+    ) == PermissionMode.FULL_ACCESS
     if (showDataTransferSettings) {
         DataTransferSettingsScreen(
             mode = state.dataSaverMode,
@@ -159,12 +166,17 @@ fun SettingsScreen(
             SettingsSwitchRow(
                 icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
                 title = "完全访问权限",
-                subtitle = when (fullAccessAllowed) {
-                    null -> "连接后读取远端 Codex 主机设置"
-                    true -> "跟随远端主机 · 已开启，输入区会显示“完全访问”"
-                    false -> "跟随远端主机 · 已关闭，输入区已隐藏“完全访问”"
+                subtitle = when {
+                    fullAccessAllowed == null -> "连接后读取远端 Codex 主机设置"
+                    !fullAccessAllowed -> "远端策略已禁用完全访问"
+                    fullAccessEnabled -> "已开启，输入区会显示“完全访问”"
+                    else -> "已关闭，输入区会显示“询问”"
                 },
-                checked = fullAccessAllowed == true,
+                enabled = fullAccessAllowed == true,
+                onCheckedChange = { enabled ->
+                    onSetPermissionMode(if (enabled) PermissionMode.FULL_ACCESS else PermissionMode.ASK)
+                },
+                checked = fullAccessEnabled,
             )
             HorizontalDivider(Modifier.padding(start = 56.dp))
             SettingsSectionLabel("远端设置")
@@ -526,9 +538,13 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon()
@@ -543,7 +559,8 @@ private fun SettingsSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = null,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
         )
     }
 }
