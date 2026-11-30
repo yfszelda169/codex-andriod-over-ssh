@@ -39,6 +39,9 @@ class RemoteCodexUnavailableException(message: String) : IllegalStateException(m
 class RemoteFileTooLargeException(maxBytes: Long) :
     IllegalStateException("远端文件超过 ${maxBytes / (1024 * 1024)} MB 上限")
 
+class LocalFileTooLargeException(maxBytes: Long) :
+    IllegalStateException("上传文件超过 ${maxBytes / (1024 * 1024)} MB 上限")
+
 class RemotePathAlreadyExistsException(path: String) :
     IllegalStateException("远端文件夹已存在：$path")
 
@@ -105,6 +108,60 @@ class ActiveSshTransport internal constructor(
         }
     }
 
+    suspend fun uploadFile(
+        localFile: File,
+        remoteDirectory: String,
+        remoteName: String,
+        maxBytes: Long,
+    ): String = withContext(Dispatchers.IO) {
+        if (!localFile.isFile) throw IllegalArgumentException("上传文件不存在：${localFile.name}")
+        if (localFile.length() > maxBytes) throw LocalFileTooLargeException(maxBytes)
+        fileTransferMutex.withLock {
+            val sftp = ssh.newSFTPClient()
+            try {
+                sftp.mkdirs(remoteDirectory)
+                val remotePath = "${remoteDirectory.trimEnd('/')}/$remoteName"
+                sftp.put(localFile.absolutePath, remotePath)
+                remotePath
+            } finally {
+                runCatching { sftp.close() }
+            }
+        }
+    }
+
+    suspend fun cleanupRemoteUploads(
+        codexHome: String,
+        retentionDays: Int,
+    ) = withContext(Dispatchers.IO) {
+        if (codexHome.isBlank()) return@withContext
+        val uploads = "${codexHome.trimEnd('/', '\\')}/remote-uploads"
+        val commandLine = when (remotePlatform) {
+            RemotePlatform.POSIX -> {
+                val quoted = shellQuote(uploads)
+                "find $quoted -mindepth 1 -maxdepth 1 -type d -mtime +$retentionDays -exec rm -rf -- {} + 2>/dev/null || true"
+            }
+            RemotePlatform.WINDOWS -> {
+                val quoted = uploads.replace("'", "''")
+                "powershell.exe -NoLogo -NonInteractive -Command " +
+                    "\"Get-ChildItem -LiteralPath '$quoted' -Directory -ErrorAction SilentlyContinue | " +
+                    "Where-Object { \$_.LastWriteTime -lt (Get-Date).AddDays(-$retentionDays) } | " +
+                    "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue\""
+            }
+            RemotePlatform.AUTO -> return@withContext
+        }
+        val cleanupSession = ssh.startSession()
+        try {
+            val cleanup = cleanupSession.exec(commandLine)
+            try {
+                cleanup.join(30, TimeUnit.SECONDS)
+            } finally {
+                runCatching { cleanup.close() }
+            }
+        } finally {
+            runCatching { cleanupSession.close() }
+        }
+    }
+
     override fun close() {
         runCatching { writer.close() }
         runCatching { command.close() }
@@ -112,6 +169,8 @@ class ActiveSshTransport internal constructor(
         runCatching { ssh.disconnect() }
         runCatching { ssh.close() }
     }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 }
 
 class SshAppServerTransportFactory(private val context: Context) {

@@ -14,6 +14,8 @@ that every item is implemented.
 - Archived threads are fetched during connection bootstrap.
 - Remote images are fetched automatically when an answer renders.
 - Composer images allow up to 20 MB and are transferred as Base64 inside JSON.
+- Generic Android files are uploaded over SFTP to a per-send directory under
+  the remote Codex home, then referenced by absolute path in the turn prompt.
 - Remote images allow up to 30 MB and decode to a maximum side of 2048 pixels.
 - Streaming deltas copy the UI state and re-render Markdown frequently.
 - Thread refresh can repeat full paginated discovery after turn or thread events.
@@ -76,6 +78,23 @@ that every item is implemented.
 - Keep one SFTP client per connection instead of opening one per file.
 - Add transfer progress, cancellation, and size limits.
 
+## Implemented onboarding and custom data saver
+
+- A dedicated first-run Compose flow is shown only when the app has no saved
+  connections and onboarding has not been completed.
+- The flow covers welcome/prerequisites, SSH credentials, data-saver choice,
+  review, connection progress, conditional failure, remote root selection, and
+  completion.
+- Existing installations with saved connections are migrated as onboarding
+  complete without showing the wizard.
+- Connection failures stay inside the wizard and expose the underlying SSH
+  error with retry and edit actions.
+- The project root is selected only after the remote connection succeeds.
+- The custom data-saver page persists thread page size, history turns, image
+  policy, large-file confirmation, background policy, and metadata cache days.
+- Custom thread page size and history turns are wired into RPC requests and
+  thread resume calls. Image policy controls automatic remote-image loading.
+
 ## Battery plan
 
 - Adaptive keepalive: foreground 30-45 seconds, background 60-120 seconds.
@@ -120,16 +139,28 @@ connection-list screen:
    - Optional private-key passphrase.
    - Automatic remote-platform detection.
 3. First preferences.
-   - Data-saver policy.
-   - Optional default project root.
+   - Data-saver policy: off, metered networks only, always, or custom.
+   - Custom opens a separate detailed data-control screen; its final fields
+     are still being decided.
    - Explain first-page sessions, two-turn history, and manual image downloads.
 4. Review and connect.
    - Show a concise summary.
    - Explain that host-key verification happens on the first connection.
-   - Save, connect, and enter the workspace.
-5. Connected confirmation.
+   - Save and connect. The primary action is labeled "连接".
+5. Conditional connection failure.
+   - Appears only when the connection attempt fails.
+   - Keep the user on this screen and show the underlying SSH error.
+   - Offer both returning to edit the connection and retrying.
+6. Project root selection.
+   - Appears only after a successful connection.
+   - Browse remote directories now that SSH is available.
+   - Default to `/Volumes/codexhub` for the current Mac setup.
+   - Persist the chosen root and allow changing it in remote settings later.
+7. Connected confirmation.
    - Show imported project/thread counts when available.
    - Suggest creating a project folder or opening an existing task.
+   - The primary action is simply labeled "进入".
 
-The wizard should be keyboard-aware, support back navigation between steps, and
-remain visible until the connection is saved successfully.
+The wizard should be keyboard-aware and support back navigation between the
+pre-connection steps. After a successful connection it continues into root
+selection; a failed connection stays on the conditional error branch.

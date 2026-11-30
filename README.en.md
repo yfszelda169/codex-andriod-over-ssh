@@ -23,6 +23,7 @@ Implementation details and the scope of Codex source reuse are documented in [`d
 
 - Chinese UI and error messages
 - New Settings screen: tap the gear to manage remote hosts
+- System, light, and dark appearance modes
 - Timeline blocks for commands, reasoning, tool calls, and code review are collapsed by default
 - Project directory picker for the remote host
 - SSH keep-alive for unstable or changing networks

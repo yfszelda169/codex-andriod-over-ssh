@@ -1,5 +1,6 @@
 package com.codex.remote.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ fun RemoteSettingsScreen(
     onReloadMcp: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.notice) {
         state.notice?.let {

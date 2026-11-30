@@ -1,6 +1,7 @@
 package com.codex.remote.data.store
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -8,9 +9,11 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.codex.remote.data.security.SecretCipher
 import com.codex.remote.domain.AppFontSettings
+import com.codex.remote.domain.AppThemeMode
 import com.codex.remote.domain.AuthType
 import com.codex.remote.domain.ConnectionDraft
 import com.codex.remote.domain.ConnectionSecrets
+import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
 import com.codex.remote.domain.SavedConnection
 import kotlinx.coroutines.flow.Flow
@@ -33,7 +36,10 @@ class ConnectionStore(
     private val threadListFontScaleKey = floatPreferencesKey("font_scale_thread_list")
     private val conversationFontScaleKey = floatPreferencesKey("font_scale_conversation")
     private val composerFontScaleKey = floatPreferencesKey("font_scale_composer")
+    private val themeModeKey = stringPreferencesKey("theme_mode")
     private val dataSaverModeKey = stringPreferencesKey("data_saver_mode")
+    private val customDataSaverSettingsKey = stringPreferencesKey("custom_data_saver_settings")
+    private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
     private val pinnedThreadIdsKey = stringSetPreferencesKey("pinned_thread_ids")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val serializer = ListSerializer(SavedConnection.serializer())
@@ -48,6 +54,19 @@ class ConnectionStore(
                 runCatching { json.decodeFromString(serializer, encoded) }.getOrDefault(emptyList())
             } ?: emptyList()
         }
+
+    val onboardingCompleted: Flow<Boolean> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences -> preferences[onboardingCompletedKey] ?: false }
+
+    suspend fun saveOnboardingCompleted(completed: Boolean) {
+        context.connectionDataStore.edit { preferences ->
+            preferences[onboardingCompletedKey] = completed
+        }
+    }
 
     val projectRoot: Flow<String?> = context.connectionDataStore.data
         .catch { error ->
@@ -84,6 +103,21 @@ class ConnectionStore(
         }
     }
 
+    val themeMode: Flow<AppThemeMode> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences ->
+            AppThemeMode.fromStoredValue(preferences[themeModeKey])
+        }
+
+    suspend fun saveThemeMode(mode: AppThemeMode) {
+        context.connectionDataStore.edit { preferences ->
+            preferences[themeModeKey] = mode.name
+        }
+    }
+
     val dataSaverMode: Flow<DataSaverMode> = context.connectionDataStore.data
         .catch { error ->
             if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
@@ -98,6 +132,30 @@ class ConnectionStore(
     suspend fun saveDataSaverMode(mode: DataSaverMode) {
         context.connectionDataStore.edit { preferences ->
             preferences[dataSaverModeKey] = mode.name
+        }
+    }
+
+    val customDataSaverSettings: Flow<CustomDataSaverSettings> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences ->
+            preferences[customDataSaverSettingsKey]
+                ?.let { encoded ->
+                    runCatching {
+                        json.decodeFromString(CustomDataSaverSettings.serializer(), encoded)
+                    }.getOrNull()
+                }
+                ?.normalized()
+                ?: CustomDataSaverSettings()
+        }
+
+    suspend fun saveCustomDataSaverSettings(settings: CustomDataSaverSettings) {
+        val normalized = settings.normalized()
+        context.connectionDataStore.edit { preferences ->
+            preferences[customDataSaverSettingsKey] =
+                json.encodeToString(CustomDataSaverSettings.serializer(), normalized)
         }
     }
 

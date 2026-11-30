@@ -221,6 +221,24 @@ data class RemoteThreadSettingsSnapshot(
     val approvalsReviewer: String?,
 )
 
+data class ComposerFileAttachment(
+    val id: String = UUID.randomUUID().toString(),
+    val displayName: String,
+    val mimeType: String,
+    val localPath: String,
+    val sizeBytes: Long,
+)
+
+data class FailedComposerSubmission(
+    val id: String = UUID.randomUUID().toString(),
+    val threadId: String?,
+    val text: String,
+    val mentions: List<ComposerMention>,
+    val images: List<ComposerImageAttachment>,
+    val files: List<ComposerFileAttachment>,
+    val asGoal: Boolean,
+)
+
 data class ComposerImageAttachment(
     val id: String = UUID.randomUUID().toString(),
     val displayName: String,
@@ -337,6 +355,18 @@ data class AppFontSettings(
     }
 }
 
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+    ;
+
+    companion object {
+        fun fromStoredValue(value: String?): AppThemeMode =
+            entries.firstOrNull { it.name == value } ?: SYSTEM
+    }
+}
+
 enum class ThreadGoalStatus {
     ACTIVE,
     PAUSED,
@@ -391,7 +421,43 @@ enum class ApprovalKind { COMMAND, FILE_CHANGE, PERMISSION, USER_INPUT, UNKNOWN 
 
 enum class PermissionMode { ASK, AUTO_REVIEW, FULL_ACCESS, READ_ONLY }
 
-enum class DataSaverMode { OFF, CELLULAR, ALWAYS }
+enum class DataSaverMode { OFF, CELLULAR, ALWAYS, CUSTOM }
+
+@Serializable
+enum class DataSaverImagePolicy { NEVER, WIFI_ONLY, ALWAYS }
+
+@Serializable
+enum class DataSaverBackgroundPolicy { NEVER, WIFI_ONLY, ALWAYS }
+
+@Serializable
+data class CustomDataSaverSettings(
+    val threadPageSize: Int = 10,
+    val historyTurns: Int = 2,
+    val imagePolicy: DataSaverImagePolicy = DataSaverImagePolicy.WIFI_ONLY,
+    val confirmLargeFiles: Boolean = true,
+    val backgroundPolicy: DataSaverBackgroundPolicy = DataSaverBackgroundPolicy.WIFI_ONLY,
+    val metadataCacheDays: Int = 7,
+    val uploadFileLimitMb: Int = 50,
+) {
+    fun normalized(): CustomDataSaverSettings = copy(
+        threadPageSize = if (threadPageSize <= 0) 0 else threadPageSize.coerceIn(10, 100),
+        historyTurns = historyTurns.coerceIn(1, 5),
+        metadataCacheDays = metadataCacheDays.coerceIn(1, 30),
+        uploadFileLimitMb = uploadFileLimitMb.coerceIn(1, 200),
+    )
+}
+
+enum class OnboardingStep {
+    WELCOME,
+    CONNECTION,
+    PREFERENCES,
+    CUSTOM_DATA_SAVER,
+    REVIEW,
+    CONNECTING,
+    ROOT,
+    COMPLETE,
+    FAILURE,
+}
 
 data class ApprovalQuestion(
     val id: String,
@@ -414,6 +480,13 @@ enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 
 data class AppUiState(
     val savedConnections: List<SavedConnection> = emptyList(),
+    val initialStateLoaded: Boolean = false,
+    val onboardingCompleted: Boolean = false,
+    val showOnboarding: Boolean = false,
+    val onboardingStep: OnboardingStep = OnboardingStep.WELCOME,
+    val onboardingDraft: ConnectionDraft = ConnectionDraft(authType = AuthType.PRIVATE_KEY),
+    val onboardingError: String? = null,
+    val failedComposerSubmission: FailedComposerSubmission? = null,
     val activeConnection: SavedConnection? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMessage: String = "",
@@ -478,6 +551,7 @@ data class AppUiState(
     val approvalPolicy: String = "on-request",
     val isTurnRunning: Boolean = false,
     val activeTurnId: String? = null,
+    val reviewThreadId: String? = null,
     val pendingApproval: ApprovalRequest? = null,
     val pendingHostKeyFingerprint: String? = null,
     val isRestoringLastConnection: Boolean = true,
@@ -491,7 +565,9 @@ data class AppUiState(
     val rootPickerError: String? = null,
     val showRemoteSettings: Boolean = false,
     val fontSettings: AppFontSettings = AppFontSettings(),
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dataSaverMode: DataSaverMode = DataSaverMode.CELLULAR,
+    val customDataSaverSettings: CustomDataSaverSettings = CustomDataSaverSettings(),
     val isMeteredNetwork: Boolean = false,
     val pinnedThreadIds: Set<String> = emptySet(),
     val remoteConfig: RemoteConfigSnapshot? = null,
@@ -509,6 +585,43 @@ val AppUiState.isDataSaverActive: Boolean
         DataSaverMode.OFF -> false
         DataSaverMode.CELLULAR -> isMeteredNetwork
         DataSaverMode.ALWAYS -> true
+        DataSaverMode.CUSTOM -> isMeteredNetwork
+    }
+
+val AppUiState.dataSaverHistoryTurns: Int
+    get() = if (dataSaverMode == DataSaverMode.CUSTOM && isDataSaverActive) {
+        customDataSaverSettings.normalized().historyTurns
+    } else if (isDataSaverActive) {
+        2
+    } else {
+        5
+    }
+
+val AppUiState.dataSaverThreadPageSize: Int
+    get() = if (dataSaverMode == DataSaverMode.CUSTOM && isDataSaverActive) {
+        customDataSaverSettings.normalized().threadPageSize.takeIf { it > 0 } ?: 100
+    } else if (isDataSaverActive) {
+        10
+    } else {
+        100
+    }
+
+val AppUiState.dataSaverLoadAllThreads: Boolean
+    get() = dataSaverMode == DataSaverMode.CUSTOM &&
+        isDataSaverActive &&
+        customDataSaverSettings.normalized().threadPageSize == 0
+
+val AppUiState.shouldAutoFetchRemoteImages: Boolean
+    get() = if (!isDataSaverActive) {
+        true
+    } else if (dataSaverMode == DataSaverMode.CUSTOM) {
+        when (customDataSaverSettings.normalized().imagePolicy) {
+            DataSaverImagePolicy.NEVER -> false
+            DataSaverImagePolicy.WIFI_ONLY -> !isMeteredNetwork
+            DataSaverImagePolicy.ALWAYS -> true
+        }
+    } else {
+        false
     }
 
 internal fun AppUiState.withThreadRenamed(threadId: String, name: String): AppUiState {

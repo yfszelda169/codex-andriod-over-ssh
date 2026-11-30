@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codex Remote · 初次使用流程</title>
+  <title>Codex Remote · 初次使用流程 v3</title>
   <style>
     :root {
       --ink: #171716;
@@ -831,6 +831,360 @@
       font-size: 10px;
       line-height: 16px;
     }
+
+    .branch-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 12px;
+      font-weight: 650;
+      letter-spacing: .02em;
+    }
+
+    .choice-tail {
+      margin-left: auto;
+      align-self: center;
+      color: var(--muted);
+      flex: 0 0 auto;
+    }
+
+    .choice-custom .choice-name {
+      margin-bottom: 1px;
+    }
+
+    .connected-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 9px;
+      line-height: 12px;
+      font-weight: 680;
+      margin-bottom: 9px;
+    }
+
+    .connected-pill::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .path-card {
+      margin-top: 15px;
+      padding: 12px 13px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+    }
+
+    .path-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+
+    .path-label {
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 13px;
+    }
+
+    .path-badge {
+      margin-left: auto;
+      color: var(--green);
+      font-size: 9px;
+      line-height: 13px;
+      font-weight: 650;
+    }
+
+    .path-value {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 12px;
+      line-height: 17px;
+    }
+
+    .path-value span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .path-value svg {
+      margin-left: auto;
+      flex: 0 0 auto;
+      color: var(--muted);
+    }
+
+    .browser-head {
+      display: flex;
+      align-items: center;
+      margin: 17px 0 8px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 14px;
+      font-weight: 650;
+    }
+
+    .browser-up {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .folder-list {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--paper);
+    }
+
+    .folder-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 53px;
+      padding: 9px 12px;
+      border-bottom: 1px solid #e8e8e2;
+    }
+
+    .folder-row:last-child { border-bottom: 0; }
+
+    .folder-row.selected {
+      background: #f4f7f3;
+    }
+
+    .folder-icon {
+      width: 30px;
+      height: 30px;
+      flex: 0 0 30px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--panel);
+      color: var(--ink);
+    }
+
+    .folder-row.selected .folder-icon {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .folder-name {
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 12px;
+      line-height: 17px;
+    }
+
+    .folder-meta {
+      margin-top: 1px;
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 13px;
+    }
+
+    .folder-check {
+      margin-left: auto;
+      color: var(--green);
+      flex: 0 0 auto;
+    }
+
+    .root-summary {
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: var(--green-soft);
+      color: #275343;
+      font-size: 10px;
+      line-height: 16px;
+    }
+
+    .root-summary strong { color: var(--ink); }
+
+    .failure-wrap {
+      text-align: center;
+      padding-top: 28px;
+    }
+
+    .failure-mark {
+      width: 78px;
+      height: 78px;
+      margin: 0 auto 19px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--red);
+      background: #f7e9e6;
+    }
+
+    .failure-wrap h2 { font-size: 28px; }
+
+    .failure-wrap .lead {
+      max-width: 310px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    .error-card {
+      margin-top: 20px;
+      padding: 14px 15px;
+      border: 1px solid #e6c7c2;
+      border-radius: 13px;
+      background: #fcf5f3;
+      text-align: left;
+    }
+
+    .error-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--red);
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 700;
+    }
+
+    .error-copy {
+      margin-top: 5px;
+      color: #704b45;
+      font-size: 10px;
+      line-height: 16px;
+    }
+
+    .error-code {
+      margin-top: 10px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: rgba(255,255,255,.7);
+      color: #6d514c;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 9px;
+      line-height: 14px;
+      overflow-wrap: anywhere;
+    }
+
+    .failure-tip {
+      margin-top: 11px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: var(--panel);
+      color: var(--muted);
+      text-align: left;
+      font-size: 10px;
+      line-height: 16px;
+    }
+
+    .failure-tip strong {
+      display: block;
+      color: var(--ink);
+      font-size: 10px;
+      margin-bottom: 2px;
+    }
+
+    .draft-note {
+      display: flex;
+      gap: 8px;
+      margin-top: 13px;
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 14px;
+    }
+
+    .settings-group {
+      margin-top: 13px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper);
+    }
+
+    .settings-group-title {
+      padding: 9px 12px 7px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 13px;
+      font-weight: 650;
+    }
+
+    .settings-row {
+      min-height: 43px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-top: 1px solid #e8e8e2;
+    }
+
+    .settings-row:first-of-type { border-top: 0; }
+
+    .settings-name {
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 570;
+    }
+
+    .settings-copy {
+      margin-top: 1px;
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 13px;
+    }
+
+    .settings-value {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 15px;
+      white-space: nowrap;
+    }
+
+    .toggle {
+      margin-left: auto;
+      width: 31px;
+      height: 18px;
+      flex: 0 0 31px;
+      border-radius: 999px;
+      background: #d3d3cd;
+      padding: 2px;
+    }
+
+    .toggle::after {
+      content: "";
+      display: block;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: white;
+      box-shadow: 0 1px 2px rgba(0,0,0,.15);
+    }
+
+    .toggle.on {
+      background: var(--green);
+    }
+
+    .toggle.on::after { margin-left: 13px; }
   </style>
 </head>
 <body>
@@ -840,7 +1194,7 @@
         <div class="eyebrow">CODEX REMOTE · FIRST RUN</div>
         <h1>初次使用设置</h1>
       </div>
-      <p>目标：让第一次安装的用户明确知道需要准备什么，并把 SSH、省流和工作区一次配置完成。</p>
+      <p>目标：让第一次安装的用户明确知道需要准备什么；连接成功后再选择远端根目录，失败时只显示错误分支。</p>
     </header>
 
     <section class="grid">
@@ -848,7 +1202,7 @@
         <div class="device-label">
           <span class="device-number">01</span>
           <span class="device-title">欢迎与前置检查</span>
-          <span class="device-subtitle">1 / 4</span>
+          <span class="device-subtitle">1 / 5</span>
         </div>
         <div class="phone">
           <div class="statusbar">
@@ -862,9 +1216,9 @@
           <div class="appbar">
             <div class="back placeholder">‹</div>
             <div class="appbar-title">开始设置</div>
-            <div class="step-count">1 / 4</div>
+            <div class="step-count">1 / 5</div>
           </div>
-          <div class="progress"><i class="done"></i><i></i><i></i><i></i></div>
+          <div class="progress"><i class="done"></i><i></i><i></i><i></i><i></i></div>
           <div class="content">
             <div class="hero">
               <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -923,7 +1277,7 @@
         <div class="device-label">
           <span class="device-number">02</span>
           <span class="device-title">SSH 连接</span>
-          <span class="device-subtitle">2 / 4</span>
+          <span class="device-subtitle">2 / 5</span>
         </div>
         <div class="phone">
           <div class="statusbar">
@@ -937,9 +1291,9 @@
           <div class="appbar">
             <div class="back">‹</div>
             <div class="appbar-title">连接电脑</div>
-            <div class="step-count">2 / 4</div>
+            <div class="step-count">2 / 5</div>
           </div>
-          <div class="progress"><i class="done"></i><i class="done"></i><i></i><i></i></div>
+          <div class="progress"><i class="done"></i><i class="done"></i><i></i><i></i><i></i></div>
           <div class="content">
             <div class="kicker">SSH 主机</div>
             <h2>你的 Codex 在哪台电脑？</h2>
@@ -1004,7 +1358,7 @@
         <div class="device-label">
           <span class="device-number">03</span>
           <span class="device-title">首次偏好</span>
-          <span class="device-subtitle">3 / 4</span>
+          <span class="device-subtitle">3 / 5</span>
         </div>
         <div class="phone">
           <div class="statusbar">
@@ -1018,9 +1372,9 @@
           <div class="appbar">
             <div class="back">‹</div>
             <div class="appbar-title">首次偏好</div>
-            <div class="step-count">3 / 4</div>
+            <div class="step-count">3 / 5</div>
           </div>
-          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i></i></div>
+          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i></i><i></i></div>
           <div class="content">
             <div class="kicker">移动网络</div>
             <h2>流量怎么省？</h2>
@@ -1048,6 +1402,16 @@
                   <div class="choice-copy">加载完整会话、历史和自动图片。</div>
                 </div>
               </div>
+              <div class="choice choice-custom">
+                <span class="radio"></span>
+                <div>
+                  <div class="choice-name">自定义</div>
+                  <div class="choice-copy">分别控制会话、历史、图片和文件传输。</div>
+                </div>
+                <span class="choice-tail">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg>
+                </span>
+              </div>
             </div>
 
             <div class="chips">
@@ -1056,14 +1420,6 @@
               <span class="chip">图片手动下载</span>
             </div>
 
-            <div class="pref-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-              默认项目根目录
-            </div>
-            <div class="root-card">
-              <div class="root-label">连接后可浏览和新建项目文件夹</div>
-              <div class="root-value">/Volumes/codexhub</div>
-            </div>
             <div class="impact-card">
               <strong>省流只影响手机侧</strong>
               会减少会话、历史和图片传输，不会限制远端 Codex 执行任务或修改代码。
@@ -1083,7 +1439,7 @@
         <div class="device-label">
           <span class="device-number">04</span>
           <span class="device-title">确认并连接</span>
-          <span class="device-subtitle">4 / 4</span>
+          <span class="device-subtitle">4 / 5</span>
         </div>
         <div class="phone">
           <div class="statusbar">
@@ -1097,13 +1453,13 @@
           <div class="appbar">
             <div class="back">‹</div>
             <div class="appbar-title">确认并连接</div>
-            <div class="step-count">4 / 4</div>
+            <div class="step-count">4 / 5</div>
           </div>
-          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div>
+          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i></i></div>
           <div class="content">
             <div class="kicker">最后一步</div>
             <h2>准备连接</h2>
-            <p class="lead">连接后会导入远端项目与会话。第一次连接需要确认 SSH 主机指纹。</p>
+            <p class="lead">连接成功后再选择远端项目根目录。第一次连接需要确认 SSH 主机指纹。</p>
 
             <div class="summary-card">
               <div class="summary-row">
@@ -1126,15 +1482,6 @@
               </div>
               <div class="summary-row">
                 <span class="summary-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-                </span>
-                <div>
-                  <div class="summary-label">项目根目录</div>
-                  <div class="summary-value" style="font-family:Consolas,monospace">/Volumes/codexhub</div>
-                </div>
-              </div>
-              <div class="summary-row">
-                <span class="summary-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M5 8c2 0 3.5 1.3 3.5 3.5S7 15 5 15M19 8c-2 0-3.5 1.3-3.5 3.5S17 15 19 15"/></svg>
                 </span>
                 <div>
@@ -1152,7 +1499,7 @@
           <div class="footer">
             <div class="footer-row">
               <button class="secondary-btn">上一步</button>
-              <button class="primary-btn">完成并连接</button>
+              <button class="primary-btn">连接</button>
             </div>
             <div class="home-indicator"></div>
           </div>
@@ -1162,8 +1509,144 @@
       <article class="device-wrap">
         <div class="device-label">
           <span class="device-number">05</span>
-          <span class="device-title">连接成功</span>
-          <span class="device-subtitle">Optional</span>
+          <span class="device-title">连接失败</span>
+          <span class="device-subtitle">仅失败时出现</span>
+        </div>
+        <div class="phone">
+          <div class="statusbar">
+            <span>9:41</span>
+            <span class="status-icons">
+              <span class="signal"><i></i><i></i><i></i><i></i></span>
+              <svg width="14" height="10" viewBox="0 0 14 10" fill="none"><path d="M1 6.8C3.9 4 10.1 4 13 6.8M3.2 8.6c2.2-1.8 5.4-1.8 7.6 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              <span class="battery"><i></i></span>
+            </span>
+          </div>
+          <div class="appbar">
+            <div class="back placeholder">‹</div>
+            <div class="appbar-title">连接结果</div>
+            <div class="step-count">条件分支</div>
+          </div>
+          <div class="content">
+            <div class="failure-wrap">
+              <div class="failure-mark">
+                <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/></svg>
+              </div>
+              <div class="kicker" style="color:var(--red)">连接未完成</div>
+              <h2>无法连接到这台电脑</h2>
+              <p class="lead">连接没有建立，因此还没有保存主机，也不会进入工作区。</p>
+
+              <div class="error-card">
+                <div class="error-head">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+                  SSH 连接超时
+                </div>
+                <div class="error-copy">192.168.1.174:22 在 20 秒内没有响应。</div>
+                <div class="error-code">ssh: connect to host 192.168.1.174 port 22<br>Connection timed out</div>
+              </div>
+
+              <div class="failure-tip">
+                <strong>先检查这三点</strong>
+                电脑是否在线、WireGuard 是否已连接、SSH 端口是否填写正确。
+              </div>
+            </div>
+          </div>
+          <div class="footer">
+            <div class="footer-row">
+              <button class="secondary-btn">返回修改</button>
+              <button class="primary-btn">重新连接</button>
+            </div>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="device-wrap">
+        <div class="device-label">
+          <span class="device-number">06</span>
+          <span class="device-title">选择项目根目录</span>
+          <span class="device-subtitle">连接成功后 · 5 / 5</span>
+        </div>
+        <div class="phone">
+          <div class="statusbar">
+            <span>9:41</span>
+            <span class="status-icons">
+              <span class="signal"><i></i><i></i><i></i><i></i></span>
+              <svg width="14" height="10" viewBox="0 0 14 10" fill="none"><path d="M1 6.8C3.9 4 10.1 4 13 6.8M3.2 8.6c2.2-1.8 5.4-1.8 7.6 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              <span class="battery"><i></i></span>
+            </span>
+          </div>
+          <div class="appbar">
+            <div class="back">‹</div>
+            <div class="appbar-title">项目根目录</div>
+            <div class="step-count">5 / 5</div>
+          </div>
+          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div>
+          <div class="content">
+            <div class="connected-pill">已连接 · 家里的 Mac</div>
+            <div class="kicker">远端工作区</div>
+            <h2>项目放在哪里？</h2>
+            <p class="lead">现在已读取远端磁盘。以后新建项目都会放在所选根目录下。</p>
+
+            <div class="path-card">
+              <div class="path-head">
+                <span class="path-label">正在浏览</span>
+                <span class="path-badge">可读写</span>
+              </div>
+              <div class="path-value">
+                <span>/Volumes</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg>
+              </div>
+            </div>
+
+            <div class="browser-head">
+              远端目录
+              <span class="browser-up">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                上一级
+              </span>
+            </div>
+            <div class="folder-list">
+              <div class="folder-row">
+                <span class="folder-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                </span>
+                <div>
+                  <div class="folder-name">Macintosh HD</div>
+                  <div class="folder-meta">系统盘</div>
+                </div>
+              </div>
+              <div class="folder-row selected">
+                <span class="folder-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                </span>
+                <div>
+                  <div class="folder-name">codexhub</div>
+                  <div class="folder-meta">12 个项目 · 推荐</div>
+                </div>
+                <span class="folder-check">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m5 12 4 4L19 6"/></svg>
+                </span>
+              </div>
+            </div>
+
+            <div class="root-summary">
+              <strong>项目根目录：</strong><br>
+              <span style="font-family:Consolas,monospace">/Volumes/codexhub</span><br>
+              已找到 12 个项目，可稍后在“远端设置”中修改。
+            </div>
+          </div>
+          <div class="footer">
+            <button class="primary-btn">使用此目录</button>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="device-wrap">
+        <div class="device-label">
+          <span class="device-number">07</span>
+          <span class="device-title">设置完成</span>
+          <span class="device-subtitle">完成态</span>
         </div>
         <div class="phone">
           <div class="statusbar">
@@ -1184,7 +1667,7 @@
             </div>
             <div class="kicker">SSH 已连接</div>
             <h2>一切就绪</h2>
-            <p class="lead">已从家里的 Mac 导入项目与会话。你可以在手机上查看进度、继续任务或创建新项目。</p>
+            <p class="lead">已从家里的 Mac 导入项目与会话，根目录也已设置完成。</p>
 
             <div class="stats">
               <div class="stat"><strong>12</strong><span>个项目</span></div>
@@ -1196,7 +1679,7 @@
                 <span class="check-circle">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m5 12 4 4L19 6"/></svg>
                 </span>
-                <span class="next-text">选择一个已有项目，或新建命名的项目文件夹</span>
+                <span class="next-text">根目录：<span style="font-family:Consolas,monospace">/Volumes/codexhub</span></span>
               </div>
               <div class="next-row">
                 <span class="check-circle">
@@ -1213,7 +1696,102 @@
             </div>
           </div>
           <div class="footer">
-            <button class="primary-btn">进入 Codex →</button>
+            <button class="primary-btn">进入</button>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="device-wrap">
+        <div class="device-label">
+          <span class="device-number">08</span>
+          <span class="device-title">自定义流量控制</span>
+          <span class="device-subtitle">结构待定</span>
+        </div>
+        <div class="phone">
+          <div class="statusbar">
+            <span>9:41</span>
+            <span class="status-icons">
+              <span class="signal"><i></i><i></i><i></i><i></i></span>
+              <svg width="14" height="10" viewBox="0 0 14 10" fill="none"><path d="M1 6.8C3.9 4 10.1 4 13 6.8M3.2 8.6c2.2-1.8 5.4-1.8 7.6 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              <span class="battery"><i></i></span>
+            </span>
+          </div>
+          <div class="appbar">
+            <div class="back">‹</div>
+            <div class="appbar-title">自定义流量控制</div>
+            <div class="step-count">3 / 5</div>
+          </div>
+          <div class="progress"><i class="done"></i><i class="done"></i><i class="done"></i><i></i><i></i></div>
+          <div class="content">
+            <div class="kicker">自定义</div>
+            <h2>控制传输什么</h2>
+            <p class="lead">只影响手机拉取和显示，不会限制远端 Codex 执行任务或修改代码。</p>
+
+            <div class="draft-note">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>以下分组用于确认布局，具体选项和默认值会在下一轮讨论后定稿。</span>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">会话与同步</div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">首屏会话数</div>
+                  <div class="settings-copy">进入应用时最多加载多少条</div>
+                </div>
+                <span class="settings-value">50 条</span>
+              </div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">初始对话历史</div>
+                  <div class="settings-copy">打开会话时预取最近几轮</div>
+                </div>
+                <span class="settings-value">2 轮</span>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">图片与文件</div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">自动加载图片</div>
+                  <div class="settings-copy">超出限制时显示下载按钮</div>
+                </div>
+                <span class="settings-value">仅 Wi‑Fi</span>
+              </div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">大文件下载</div>
+                  <div class="settings-copy">下载前先显示远端大小</div>
+                </div>
+                <span class="settings-value">每次确认</span>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">后台与缓存</div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">后台自动刷新</div>
+                  <div class="settings-copy">可在省电与实时性之间取舍</div>
+                </div>
+                <span class="settings-value">仅 Wi‑Fi</span>
+              </div>
+              <div class="settings-row">
+                <div>
+                  <div class="settings-name">元数据缓存</div>
+                  <div class="settings-copy">过期后重新拉取会话列表</div>
+                </div>
+                <span class="settings-value">7 天</span>
+              </div>
+            </div>
+          </div>
+          <div class="footer">
+            <div class="footer-row">
+              <button class="secondary-btn">上一步</button>
+              <button class="primary-btn">保存</button>
+            </div>
             <div class="home-indicator"></div>
           </div>
         </div>
@@ -1227,21 +1805,21 @@
         </div>
         <div class="note-item">
           <b>2</b>
-          <div><strong>一屏只做一件事</strong><span>连接、省流偏好、安全确认拆开，避免现有连接编辑器字段过多。</span></div>
+          <div><strong>先连接，再看磁盘</strong><span>根目录必须放在成功连接之后。未建立 SSH 前无法可靠读取远端目录。</span></div>
         </div>
         <div class="note-item">
           <b>3</b>
-          <div><strong>默认值即可用</strong><span>推荐 SSH 私钥、自动平台检测、仅移动数据省流；用户只填必要信息。</span></div>
+          <div><strong>失败是条件分支</strong><span>05 只在连接失败时出现，并保留原始错误；成功时直接进入根目录选择。</span></div>
         </div>
         <div class="note-item">
           <b>4</b>
-          <div><strong>安全可见</strong><span>凭据加密、主机指纹校验都明确说明，但不制造恐慌。</span></div>
+          <div><strong>高级项按需展开</strong><span>首次偏好保留四种策略；“自定义”进入独立页，避免把主流程撑得过长。</span></div>
         </div>
         <div class="note-item">
           <b>5</b>
-          <div><strong>完成态可跳过</strong><span>如果连接成功直接进入工作区，05 页可作为轻量成功提示，而不是强制停留。</span></div>
+          <div><strong>默认值即可用</strong><span>推荐私钥、自动平台检测、仅移动数据省流；完成页只保留一个“进入”按钮。</span></div>
         </div>
-        <div class="fineprint">静态视觉稿 · 尺寸 390 × 844 · 与当前 App 的暖白、黑色主按钮和绿色状态色一致</div>
+        <div class="fineprint">v3 静态视觉稿 · 正常流程 5 步 + 条件失败页 + 完成态 · 尺寸 390 × 844</div>
       </aside>
     </section>
   </main>

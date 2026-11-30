@@ -4,19 +4,16 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#171716"
-        android:pathData="M30,10H78C84.6,10 90,15.4 90,22V86C90,92.6 84.6,98 78,98H30C23.4,98 18,92.6 18,86V22C18,15.4 23.4,10 30,10Z" />
-    <path
         android:fillColor="@android:color/transparent"
         android:pathData="M39,42L52,54L39,66"
-        android:strokeColor="#FFFFFF"
+        android:strokeColor="#171716"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="5" />
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M57,66H70"
-        android:strokeColor="#FFFFFF"
+        android:strokeColor="#171716"
         android:strokeLineCap="round"
         android:strokeWidth="5" />
     <path

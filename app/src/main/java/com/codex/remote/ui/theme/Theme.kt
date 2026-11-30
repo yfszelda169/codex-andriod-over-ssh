@@ -19,11 +19,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.codex.remote.domain.AppThemeMode
 
 val CodexGreen = Color(0xFF0E7A53)
 val CodexRed = Color(0xFFB93A32)
-val DiffGreen = Color(0xFFE5F4EA)
-val DiffRed = Color(0xFFFBE8E7)
 val Ink = Color(0xFF171716)
 val WarmBackground = Color(0xFFF7F7F5)
 val Panel = Color(0xFFF0F0ED)
@@ -50,11 +49,20 @@ private val LightColors = lightColorScheme(
     onPrimaryContainer = Ink,
     secondary = CodexGreen,
     onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE7F3ED),
+    onSecondaryContainer = Color(0xFF275343),
     error = CodexRed,
     background = WarmBackground,
     onBackground = Ink,
     surface = Color(0xFFFCFCFA),
     onSurface = Ink,
+    surfaceDim = Color(0xFFE8E8E4),
+    surfaceBright = Color.White,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFFAFAF7),
+    surfaceContainer = Color(0xFFFCFCFA),
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color.White,
     surfaceVariant = Panel,
     onSurfaceVariant = Color(0xFF565650),
     outline = Stroke,
@@ -67,11 +75,20 @@ private val DarkColors = darkColorScheme(
     onPrimaryContainer = Color(0xFFF1F1ED),
     secondary = Color(0xFF67C99B),
     onSecondary = Color(0xFF072A1C),
+    secondaryContainer = Color(0xFF1E3A2F),
+    onSecondaryContainer = Color(0xFFA8DCC3),
     error = Color(0xFFFFB4AC),
     background = Color(0xFF181817),
     onBackground = Color(0xFFF0F0EC),
     surface = Color(0xFF20201E),
     onSurface = Color(0xFFF0F0EC),
+    surfaceDim = Color(0xFF10100F),
+    surfaceBright = Color(0xFF33332F),
+    surfaceContainerLowest = Color(0xFF10100F),
+    surfaceContainerLow = Color(0xFF1C1C1A),
+    surfaceContainer = Color(0xFF20201E),
+    surfaceContainerHigh = Color(0xFF262624),
+    surfaceContainerHighest = Color(0xFF2C2C29),
     surfaceVariant = Color(0xFF2A2A27),
     onSurfaceVariant = Color(0xFFB9B9B1),
     outline = Color(0xFF464641),
@@ -98,9 +115,14 @@ val MonoText = TextStyle(
 
 @Composable
 fun CodexRemoteTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
+    val darkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
     val colors = if (darkTheme) DarkColors else LightColors
     val view = LocalView.current
     if (!view.isInEditMode) {

@@ -17,13 +17,18 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.AppFontSettings
+import com.codex.remote.domain.AppThemeMode
 import com.codex.remote.domain.ApprovalKind
 import com.codex.remote.domain.ConnectionDraft
 import com.codex.remote.domain.ConnectionStatus
+import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
+import com.codex.remote.domain.OnboardingStep
 import com.codex.remote.domain.ComposerMention
 import com.codex.remote.domain.ComposerMentionKind
 import com.codex.remote.domain.ComposerImageAttachment
+import com.codex.remote.domain.ComposerFileAttachment
+import com.codex.remote.domain.FailedComposerSubmission
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.RemoteCollaborationMode
 import com.codex.remote.domain.RemoteProject
@@ -49,16 +54,24 @@ import com.codex.remote.domain.withoutArchivedThreads
 import com.codex.remote.domain.isDataSaverActive
 import com.codex.remote.domain.remoteAssetMimeType
 import com.codex.remote.domain.remoteFileDisplayName
+import com.codex.remote.domain.dataSaverLoadAllThreads
+import com.codex.remote.domain.dataSaverHistoryTurns
+import com.codex.remote.domain.dataSaverThreadPageSize
+import com.codex.remote.domain.validationIssues
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.EOFException
+import java.net.SocketException
+import java.nio.channels.ClosedChannelException
 import java.util.UUID
 import java.io.File
 import java.security.MessageDigest
@@ -74,7 +87,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var rpc: CodexRpcClient? = null
     private var eventJob: Job? = null
-    private var didRestoreLastConnection = false
+    private var reconnectRestore: ReconnectRestore? = null
+    private var didLoadInitialState = false
 
     init {
         viewModelScope.launch {
@@ -90,8 +104,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            store.themeMode.collect { mode ->
+                _state.update { it.copy(themeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
             store.dataSaverMode.collect { mode ->
                 _state.update { it.copy(dataSaverMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            store.customDataSaverSettings.collect { settings ->
+                _state.update { it.copy(customDataSaverSettings = settings) }
             }
         }
         viewModelScope.launch {
@@ -99,24 +123,54 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(pinnedThreadIds = threadIds) }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            val cacheDir = getApplication<Application>().cacheDir
+            val cutoff = System.currentTimeMillis() - LOCAL_CACHE_RETENTION_DAYS * DAY_MILLIS
+            pruneCacheDirectory(File(cacheDir, "remote-files"), cutoff)
+            pruneCacheDirectory(File(cacheDir, "composer-files"), cutoff)
+        }
         viewModelScope.launch {
-            store.connections.collect { connections ->
-                val sortedConnections = connections.sortedByDescending { it.lastUsedAt }
-                val connectionToRestore = if (!didRestoreLastConnection) {
-                    didRestoreLastConnection = true
-                    sortedConnections.lastUsedConnectionOrNull()
+            combine(store.connections, store.onboardingCompleted) { connections, completed ->
+                connections.sortedByDescending { it.lastUsedAt } to completed
+            }.collect { (connections, storedOnboardingCompleted) ->
+                val firstSnapshot = !didLoadInitialState
+                didLoadInitialState = true
+                val shouldMigrateCompletedOnboarding =
+                    firstSnapshot && connections.isNotEmpty() && !storedOnboardingCompleted
+                val onboardingCompleted = storedOnboardingCompleted || shouldMigrateCompletedOnboarding
+                val shouldShowOnboarding =
+                    firstSnapshot && connections.isEmpty() && !storedOnboardingCompleted
+                val connectionToRestore = if (firstSnapshot) {
+                    connections.lastUsedConnectionOrNull()
                 } else {
                     null
                 }
                 val restoreConnection = connectionToRestore?.takeIf { _state.value.activeConnection == null }
+                if (shouldMigrateCompletedOnboarding) {
+                    viewModelScope.launch {
+                        runCatching { store.saveOnboardingCompleted(true) }
+                    }
+                }
                 _state.update { current ->
                     val refreshedActive = current.activeConnection?.let { active ->
                         connections.firstOrNull { it.id == active.id } ?: active
                     }
                     current.copy(
-                        savedConnections = sortedConnections,
+                        savedConnections = connections,
+                        initialStateLoaded = true,
+                        onboardingCompleted = current.onboardingCompleted || onboardingCompleted,
+                        showOnboarding = current.showOnboarding || shouldShowOnboarding,
+                        onboardingStep = if (shouldShowOnboarding) {
+                            OnboardingStep.WELCOME
+                        } else {
+                            current.onboardingStep
+                        },
                         activeConnection = restoreConnection ?: refreshedActive,
-                        connectionStatus = if (restoreConnection != null) ConnectionStatus.CONNECTING else current.connectionStatus,
+                        connectionStatus = if (restoreConnection != null) {
+                            ConnectionStatus.CONNECTING
+                        } else {
+                            current.connectionStatus
+                        },
                         connectionMessage = if (restoreConnection != null) {
                             "正在连接 ${restoreConnection.host}…"
                         } else {
@@ -152,9 +206,133 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { runCatching { store.saveFontSettings(normalized) } }
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        _state.update { it.copy(themeMode = mode) }
+        viewModelScope.launch { runCatching { store.saveThemeMode(mode) } }
+    }
+
     fun setDataSaverMode(mode: DataSaverMode) {
         _state.update { it.copy(dataSaverMode = mode) }
         viewModelScope.launch { store.saveDataSaverMode(mode) }
+    }
+
+    fun saveCustomDataSaverSettings(settings: CustomDataSaverSettings) {
+        val normalized = settings.normalized()
+        _state.update {
+            it.copy(
+                customDataSaverSettings = normalized,
+                dataSaverMode = DataSaverMode.CUSTOM,
+            )
+        }
+        viewModelScope.launch {
+            store.saveCustomDataSaverSettings(normalized)
+            store.saveDataSaverMode(DataSaverMode.CUSTOM)
+        }
+    }
+
+    fun updateOnboardingDraft(draft: ConnectionDraft) = _state.update {
+        it.copy(onboardingDraft = draft, onboardingError = null)
+    }
+
+    fun setOnboardingStep(step: OnboardingStep) = _state.update {
+        it.copy(onboardingStep = step, onboardingError = null)
+    }
+
+    fun submitOnboardingConnection() {
+        val draft = _state.value.onboardingDraft
+        if (draft.validationIssues().isNotEmpty()) {
+            _state.update {
+                it.copy(
+                    onboardingStep = OnboardingStep.CONNECTION,
+                    onboardingError = "请先补全并检查 SSH 连接信息。",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    onboardingStep = OnboardingStep.CONNECTING,
+                    onboardingError = null,
+                    startupFailure = false,
+                    connectionMessage = "正在连接 ${draft.host}…",
+                )
+            }
+            runCatching { store.save(draft) }
+                .onSuccess { saved ->
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            onboardingDraft = it.onboardingDraft.copy(id = saved.id),
+                        )
+                    }
+                    connect(saved)
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            onboardingStep = OnboardingStep.REVIEW,
+                            onboardingError = friendlyError(error),
+                            connectionStatus = ConnectionStatus.ERROR,
+                            connectionMessage = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun retryOnboardingConnection() {
+        val connection = _state.value.activeConnection
+            ?: _state.value.savedConnections.lastUsedConnectionOrNull()
+            ?: _state.value.savedConnections.lastOrNull()
+        if (connection == null) {
+            _state.update {
+                it.copy(onboardingStep = OnboardingStep.CONNECTION, onboardingError = null)
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                onboardingStep = OnboardingStep.CONNECTING,
+                onboardingError = null,
+                startupFailure = false,
+            )
+        }
+        connect(connection)
+    }
+
+    fun editOnboardingConnection() {
+        disconnectInternal(clearActive = false)
+        _state.update {
+            it.copy(
+                showOnboarding = true,
+                onboardingStep = OnboardingStep.CONNECTION,
+                onboardingError = null,
+                startupFailure = false,
+            )
+        }
+    }
+
+    fun completeOnboarding() {
+        _state.update {
+            it.copy(
+                showOnboarding = false,
+                onboardingCompleted = true,
+                onboardingStep = OnboardingStep.COMPLETE,
+                onboardingDraft = ConnectionDraft(authType = com.codex.remote.domain.AuthType.PRIVATE_KEY),
+                onboardingError = null,
+                showConnections = false,
+                showSettings = false,
+                showConnectionEditor = false,
+                editingConnection = null,
+                isBusy = false,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { store.saveOnboardingCompleted(true) }
+        }
     }
 
     fun editConnection(connection: SavedConnection? = null) = _state.update {
@@ -194,6 +372,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun connectInternal(connection: SavedConnection, fromStartup: Boolean) {
+        if (reconnectRestore?.connectionId != connection.id) reconnectRestore = null
         disconnectInternal(clearActive = false)
             val persistedDataSaverMode = runCatching { store.dataSaverMode.first() }
                 .getOrDefault(_state.value.dataSaverMode)
@@ -252,12 +431,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     statusError = null,
                     pendingHostKeyFingerprint = null,
                     notice = null,
+                    onboardingStep = if (it.showOnboarding) {
+                        OnboardingStep.CONNECTING
+                    } else {
+                        it.onboardingStep
+                    },
+                    onboardingError = if (it.showOnboarding) null else it.onboardingError,
                     isRestoringLastConnection = fromStartup,
                     startupFailure = false,
                     startupAttempt = if (fromStartup) it.startupAttempt + 1 else it.startupAttempt,
                 )
             }
             val dataSaverActive = _state.value.isDataSaverActive
+            val loadAllThreads = _state.value.dataSaverLoadAllThreads
+            val dataSaverPageSize = _state.value.dataSaverThreadPageSize
             runCatching {
                 val secrets = withContext(Dispatchers.IO) { store.decrypt(connection) }
                 val transport = transportFactory.open(connection, secrets)
@@ -268,7 +455,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val account = withTimeout(20_000) { client.readAccount() }
                 val models = withTimeout(30_000) { client.listModels() }
                 val threads = withTimeout(60_000) {
-                    client.listThreads(firstPageOnly = dataSaverActive)
+                    client.listThreads(
+                        firstPageOnly = dataSaverActive && !loadAllThreads,
+                        pageSize = dataSaverPageSize,
+                    )
                 }
                 val archivedThreads = if (dataSaverActive) {
                     emptyList()
@@ -284,6 +474,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     withTimeout(20_000) { client.listPermissionProfiles(null) }
                 }.getOrDefault(emptyList())
                 store.recordUsed(connection.id)
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        withTimeout(10_000) {
+                            client.cleanupRemoteUploads(server.codexHome, REMOTE_UPLOAD_RETENTION_DAYS)
+                        }
+                    }
+                }
                 ConnectionBootstrap(
                     server = server,
                     account = account,
@@ -326,7 +523,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         selectedProjectPath = null,
                         isRestoringLastConnection = false,
                         startupFailure = false,
+                        onboardingStep = if (it.showOnboarding) {
+                            OnboardingStep.ROOT
+                        } else {
+                            it.onboardingStep
+                        },
+                        onboardingError = null,
                     )
+                }
+                val restore = reconnectRestore?.takeIf { it.connectionId == connection.id }
+                reconnectRestore = null
+                if (restore != null) {
+                    restore.thread?.let { thread ->
+                        selectThread(
+                            bootstrap.threads.firstOrNull { it.id == thread.id } ?: thread,
+                        )
+                    } ?: restore.projectPath?.takeIf(String::isNotBlank)?.let { projectPath ->
+                        _state.update { it.copy(selectedProjectPath = projectPath) }
+                    }
+                }
+                if (_state.value.showOnboarding) {
+                    openOnboardingRootPicker()
                 }
                 refreshComposerCatalog()
             }.onFailure { error ->
@@ -346,13 +563,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    _state.update {
-                        it.copy(
+                    _state.update { state ->
+                        val onboarding = state.showOnboarding
+                        state.copy(
                             connectionStatus = ConnectionStatus.ERROR,
                             connectionMessage = friendlyError(error),
-                            notice = friendlyError(error),
+                            notice = if (onboarding) null else friendlyError(error),
                             isRestoringLastConnection = false,
-                            startupFailure = fromStartup,
+                            startupFailure = fromStartup && !onboarding,
+                            onboardingStep = if (onboarding) {
+                                OnboardingStep.FAILURE
+                            } else {
+                                state.onboardingStep
+                            },
+                            onboardingError = if (onboarding) friendlyError(error) else state.onboardingError,
                         )
                     }
                 }
@@ -372,6 +596,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         probeStartupConnection(connection)
+    }
+
+    fun reconnectActiveConnection() {
+        val snapshot = _state.value
+        val connection = snapshot.activeConnection
+            ?: snapshot.savedConnections.lastUsedConnectionOrNull()
+        if (connection == null) {
+            showConnections(true)
+            return
+        }
+        val previousRestore = reconnectRestore?.takeIf { it.connectionId == connection.id }
+        reconnectRestore = ReconnectRestore(
+            connectionId = connection.id,
+            thread = snapshot.threads.firstOrNull { it.id == snapshot.selectedThreadId }
+                ?: previousRestore?.thread,
+            projectPath = snapshot.selectedProjectPath ?: previousRestore?.projectPath,
+        )
+        _state.update {
+            it.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                connectionMessage = "正在重新连接 ${connection.host}…",
+                notice = null,
+                startupFailure = false,
+            )
+        }
+        connect(connection)
     }
 
     private fun probeStartupConnection(connection: SavedConnection) {
@@ -447,11 +697,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun rejectPendingHostKey() = _state.update {
-        it.copy(
+    fun rejectPendingHostKey() = _state.update { state ->
+        state.copy(
             pendingHostKeyFingerprint = null,
             connectionStatus = ConnectionStatus.ERROR,
             connectionMessage = "已取消未验证主机的连接",
+            onboardingStep = if (state.showOnboarding) {
+                OnboardingStep.REVIEW
+            } else {
+                state.onboardingStep
+            },
+            onboardingError = if (state.showOnboarding) {
+                "已取消未验证主机的连接。可以检查指纹后重新连接。"
+            } else {
+                state.onboardingError
+            },
         )
     }
 
@@ -460,6 +720,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun disconnectInternal(clearActive: Boolean) {
+        if (clearActive) reconnectRestore = null
         eventJob?.cancel()
         eventJob = null
         rpc?.close()
@@ -511,6 +772,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 statusError = null,
                 isTurnRunning = false,
                 activeTurnId = null,
+                reviewThreadId = null,
                 pendingApproval = null,
                 pendingHostKeyFingerprint = null,
             )
@@ -524,6 +786,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 state.copy(
                     selectedThreadId = null,
+                    reviewThreadId = null,
                     threadGoal = null,
                     isGoalLoading = false,
                     goalError = null,
@@ -578,8 +841,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .firstOrNull { project -> project.threads.any { it.id == thread.id } }
                 ?.path
                 ?: thread.cwd
-            _state.update {
-                it.copy(
+            _state.update { state ->
+                val threads = if (state.threads.any { it.id == thread.id }) {
+                    state.threads
+                } else {
+                    listOf(thread) + state.threads
+                }
+                val groupedProjects = groupThreadsByProject(threads)
+                state.copy(
+                    threads = threads,
+                    projects = groupedProjects + state.projects.filterNot { project ->
+                        groupedProjects.any { it.path == project.path }
+                    },
                     selectedProjectPath = projectPath,
                     selectedThreadId = thread.id,
                     threadGoal = null,
@@ -595,11 +868,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isBusy = true,
                     isTurnRunning = thread.status.isRemoteThreadActive(),
                     activeTurnId = null,
+                    reviewThreadId = null,
                 )
             }
             val session = runCatching {
                 if (_state.value.isDataSaverActive) {
-                    client.resumeThread(thread.id, thread.cwd, historyPageSize = DATA_SAVER_HISTORY_TURNS)
+                    client.resumeThread(
+                        thread.id,
+                        thread.cwd,
+                        historyPageSize = _state.value.dataSaverHistoryTurns,
+                    )
                 } else {
                     client.resumeThread(thread.id, thread.cwd)
                 }
@@ -707,7 +985,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     client.loadOlderThreadHistory(
                         threadId,
                         cursor,
-                        historyPageSize = DATA_SAVER_HISTORY_TURNS,
+                        historyPageSize = _state.value.dataSaverHistoryTurns,
                     )
                 } else {
                     client.loadOlderThreadHistory(threadId, cursor)
@@ -745,7 +1023,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         hasOlderHistory = if (repeatedCursor) false else state.hasOlderHistory,
                         isOlderHistoryLoading = false,
                         olderHistoryError = friendlyError(error),
-                        consumedHistoryCursors = consumedCursors,
+                        consumedHistoryCursors = if (repeatedCursor) {
+                            consumedCursors
+                        } else {
+                            state.consumedHistoryCursors
+                        },
                     )
                 }
             }
@@ -756,37 +1038,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         text: String,
         selectedMentions: List<ComposerMention> = emptyList(),
         attachments: List<ComposerImageAttachment> = emptyList(),
+        fileAttachments: List<ComposerFileAttachment> = emptyList(),
         asGoal: Boolean = false,
     ) {
         val prompt = text.trim()
-        if (prompt.isEmpty() && attachments.isEmpty()) return
-        if (_state.value.activeConnection == null) return
+        if (prompt.isEmpty() && attachments.isEmpty() && fileAttachments.isEmpty()) return
+        fun restoreDraft(notice: String) {
+            _state.update {
+                it.copy(
+                    notice = notice,
+                    failedComposerSubmission = FailedComposerSubmission(
+                        threadId = it.selectedThreadId,
+                        text = text,
+                        mentions = selectedMentions,
+                        images = attachments,
+                        files = fileAttachments,
+                        asGoal = asGoal,
+                    ),
+                )
+            }
+        }
+        if (_state.value.activeConnection == null) {
+            restoreDraft("请先选择并连接远端主机")
+            return
+        }
         val client = rpc
         if (client == null) {
             val connection = _state.value.activeConnection ?: return
-            _state.update { it.copy(notice = "连接已断开，正在自动重连…") }
+            val snapshot = _state.value
+            reconnectRestore = ReconnectRestore(
+                connectionId = connection.id,
+                thread = snapshot.threads.firstOrNull { it.id == snapshot.selectedThreadId },
+                projectPath = snapshot.selectedProjectPath,
+            )
+            restoreDraft("连接已断开，正在自动重连…")
             viewModelScope.launch {
-                connect(connection)
-                _state.update { it.copy(notice = "已重连，请重新发送消息") }
+                connectInternal(connection, fromStartup = false)
+                if (_state.value.connectionStatus == ConnectionStatus.CONNECTED) {
+                    _state.update { it.copy(notice = "已重连，请重新发送消息") }
+                }
             }
             return
         }
         val currentState = _state.value
         if (currentState.remoteAccount?.canRunCodex != true) {
-            _state.update { it.copy(notice = "远端 Codex 尚未登录") }
+            restoreDraft("远端 Codex 尚未登录")
             return
         }
         if (asGoal && prompt.isEmpty()) {
-            _state.update { it.copy(notice = "目标需要包含文字内容") }
+            restoreDraft("目标需要包含文字内容")
             return
         }
         if (asGoal && currentState.isTurnRunning) {
-            _state.update { it.copy(notice = "当前任务运行期间不能设置 Goal") }
+            restoreDraft("当前任务运行期间不能设置 Goal")
             return
         }
         val selectedModel = currentState.selectedModel
         if (selectedModel == null) {
-            _state.update { it.copy(notice = "远端没有返回可用模型") }
+            restoreDraft("远端没有返回可用模型")
             return
         }
         val selectedReasoningEffort = currentState.selectedReasoningEffort
@@ -805,16 +1114,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val steeringThreadId = currentState.selectedThreadId.takeIf { currentState.isTurnRunning }
         val steeringTurnId = currentState.activeTurnId.takeIf { currentState.isTurnRunning }
         if (currentState.isTurnRunning && (steeringThreadId == null || steeringTurnId == null)) {
-            _state.update { it.copy(notice = "正在恢复运行中的任务，请等远端 turn id 同步后再追加消息") }
+            restoreDraft("正在恢复运行中的任务，请等远端 turn id 同步后再追加消息")
             return
         }
+        val uploadPlan = fileAttachments.takeIf { it.isNotEmpty() }?.let { files ->
+            val remoteBase = currentState.remoteServer?.codexHome
+                ?.takeIf(String::isNotBlank)
+                ?: cwd
+            if (remoteBase.isBlank()) {
+                restoreDraft("请先选择项目目录，再上传文件")
+                return
+            }
+            val directory = remoteUploadDirectory(remoteBase)
+            UploadPlan(
+                remoteDirectory = directory,
+                files = files.mapIndexed { index, attachment ->
+                    attachment to
+                        "${directory.trimEnd('/', '\\')}/${safeRemoteUploadName(index, attachment.displayName)}"
+                },
+            )
+        }
+        val promptForTurn = uploadPlan?.let { promptWithUploadedFiles(prompt, it.files) } ?: prompt
+        var submissionThreadId = currentState.selectedThreadId
         viewModelScope.launch {
             val localItemId = "local-${UUID.randomUUID()}"
             val userItem = TimelineItem(
                 id = localItemId,
                 kind = TimelineKind.USER,
                 body = buildString {
-                    append(prompt)
+                    append(promptForTurn)
                     attachments.forEach { attachment ->
                         if (isNotEmpty()) append('\n')
                         append("[Image: ${attachment.displayName}]")
@@ -832,11 +1160,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             runCatching {
+                if (uploadPlan != null) {
+                    _state.update {
+                        it.copy(notice = "正在上传 ${uploadPlan.files.size} 个文件…")
+                    }
+                    val uploadLimitBytes =
+                        currentState.customDataSaverSettings.normalized().uploadFileLimitMb * 1024L * 1024L
+                    uploadPlan.files.forEach { (attachment, remotePath) ->
+                        val remoteName = remotePath.substringAfterLast('/').substringAfterLast('\\')
+                        client.uploadRemoteFile(
+                            localFile = File(attachment.localPath),
+                            remoteDirectory = uploadPlan.remoteDirectory,
+                            remoteName = remoteName,
+                            maxBytes = uploadLimitBytes,
+                        )
+                    }
+                    _state.update { state ->
+                        if (state.activeConnection?.id != currentState.activeConnection?.id) {
+                            state
+                        } else {
+                            state.copy(notice = null)
+                        }
+                    }
+                }
                 if (steeringThreadId != null && steeringTurnId != null) {
                     client.steerTurn(
                         threadId = steeringThreadId,
                         expectedTurnId = steeringTurnId,
-                        text = prompt,
+                        text = promptForTurn,
                         mentions = mentions,
                         attachments = attachments,
                     )
@@ -850,6 +1201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     approvalsReviewer = approvalsReviewer,
                     permissionProfile = permissionProfile,
                 ).let { started ->
+                    submissionThreadId = started.id
                     _state.update {
                         it.copy(
                             selectedThreadId = started.id,
@@ -881,7 +1233,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (asGoal) {
                     val goal = client.setThreadGoal(
                         threadId = threadId,
-                        objective = prompt,
+                        objective = promptForTurn,
                         status = ThreadGoalStatus.ACTIVE,
                     )
                     _state.update { state ->
@@ -893,9 +1245,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return@runCatching
                 }
-                client.startTurn(
+                val startedTurnId = client.startTurn(
                     threadId = threadId,
-                    text = prompt,
+                    text = promptForTurn,
                     cwd = cwd,
                     model = selectedModel,
                     reasoningEffort = selectedReasoningEffort,
@@ -907,11 +1259,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     mentions = mentions,
                     attachments = attachments,
                 )
+                if (startedTurnId != null) {
+                    _state.update { state ->
+                        if (state.selectedThreadId == threadId) {
+                            state.copy(
+                                activeTurnId = startedTurnId,
+                                isTurnRunning = true,
+                                reviewThreadId = null,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
             }.onSuccess {
+                fileAttachments.forEach { attachment ->
+                    runCatching { File(attachment.localPath).delete() }
+                }
+                _state.update { it.copy(failedComposerSubmission = null) }
                 if (steeringThreadId != null) {
                     _state.update { it.copy(notice = "已追加到当前运行中的任务") }
                 }
             }.onFailure { error ->
+                Log.w("CodexRemote", "Unable to send message", error)
+                val failedSubmission = FailedComposerSubmission(
+                    threadId = submissionThreadId,
+                    text = text,
+                    mentions = selectedMentions,
+                    images = attachments,
+                    files = fileAttachments,
+                    asGoal = asGoal,
+                )
                 _state.update {
                     it.copy(
                         timeline = it.timeline.filterNot { item -> item.id == localItemId },
@@ -919,9 +1297,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         activeTurnId = if (asGoal || steeringThreadId != null) it.activeTurnId else null,
                         isGoalLoading = if (asGoal) false else it.isGoalLoading,
                         goalError = if (asGoal) friendlyGoalError(error) else it.goalError,
+                        failedComposerSubmission = failedSubmission,
                     )
                 }
-                if (asGoal) {
+                if (error.isConnectionFailure()) {
+                    markConnectionLost(error)
+                } else if (asGoal) {
                     _state.update {
                         it.copy(notice = "设置目标失败：${friendlyGoalError(error)}")
                     }
@@ -930,6 +1311,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun clearFailedComposerSubmission() = _state.update {
+        it.copy(failedComposerSubmission = null)
     }
 
     fun renameThread(thread: RemoteThread, name: String) {
@@ -966,10 +1351,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadArchivedThreads() {
         val client = rpc ?: return
-        val firstPageOnly = _state.value.isDataSaverActive
+        val firstPageOnly = _state.value.isDataSaverActive && !_state.value.dataSaverLoadAllThreads
+        val pageSize = _state.value.dataSaverThreadPageSize
         viewModelScope.launch {
             _state.update { it.copy(isArchivedThreadsLoading = true, archivedThreadsError = null) }
-            runCatching { client.listArchivedThreads(firstPageOnly = firstPageOnly) }
+            runCatching {
+                client.listArchivedThreads(
+                    firstPageOnly = firstPageOnly,
+                    pageSize = pageSize,
+                )
+            }
                 .onSuccess { archived ->
                     _state.update { state ->
                         val archivedIds = archived.mapTo(mutableSetOf()) { it.id }
@@ -1145,15 +1536,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(isTurnRunning = true, notice = null) }
             runCatching { client.startReview(threadId, targetKind, targetValue) }
                 .onSuccess { review ->
-                    _state.update {
-                        it.copy(
+                    _state.update { state ->
+                        state.copy(
                             isTurnRunning = true,
                             activeTurnId = review.turnId,
+                            reviewThreadId = review.threadId.takeIf { it != state.selectedThreadId },
                         )
                     }
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(isTurnRunning = false, activeTurnId = null) }
+                    _state.update {
+                        it.copy(isTurnRunning = false, activeTurnId = null, reviewThreadId = null)
+                    }
                     showError(error)
                 }
         }
@@ -1405,7 +1799,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun interruptTurn() {
         val client = rpc ?: return
         val threadId = _state.value.selectedThreadId ?: return
-        val turnId = _state.value.activeTurnId ?: return
+        val turnId = _state.value.activeTurnId
+        if (turnId == null) {
+            _state.update { it.copy(notice = "正在同步当前任务，请稍后再试停止") }
+            return
+        }
         viewModelScope.launch {
             runCatching { client.interruptTurn(threadId, turnId) }.onFailure(::showError)
         }
@@ -1761,6 +2159,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         navigateRootPicker(start)
     }
 
+    private fun openOnboardingRootPicker() {
+        val client = rpc ?: return
+        val start = onboardingRootStartPath(_state.value.projectRoot)
+        _state.update {
+            it.copy(
+                isRootPickerOpen = true,
+                rootPickerPath = start,
+                rootPickerEntries = emptyList(),
+                rootPickerError = null,
+                isRootPickerLoading = false,
+            )
+        }
+        navigateRootPicker(start)
+    }
+
     fun navigateRootPicker(path: String) {
         val client = rpc ?: return
         if (!path.startsWith("/")) return
@@ -1806,7 +2219,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 rootPickerError = null,
                 isRootPickerLoading = false,
                 selectedProjectPath = keepProject,
-                notice = "根目录已设为 $normalized",
+                notice = if (state.showOnboarding) null else "根目录已设为 $normalized",
+                onboardingStep = if (state.showOnboarding) {
+                    OnboardingStep.COMPLETE
+                } else {
+                    state.onboardingStep
+                },
+                onboardingError = null,
             )
         }
         viewModelScope.launch { runCatching { store.saveProjectRoot(normalized) } }
@@ -1993,6 +2412,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             state.copy(
                                 isTurnRunning = event.running,
                                 activeTurnId = if (event.running) event.turnId else null,
+                                reviewThreadId = if (event.running) state.reviewThreadId else null,
+                                pendingApproval = if (event.running) state.pendingApproval else null,
                                 timeline = if (event.running) {
                                     state.timeline
                                 } else {
@@ -2092,16 +2513,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    is AppServerEvent.Failure -> _state.update { state ->
-                        if (state.acceptsThreadEvent(event.threadId)) {
-                            state.copy(
-                                notice = event.message,
-                                isTurnRunning = false,
-                                activeTurnId = null,
-                                timeline = state.timeline.withRunningItemsCompleted(),
-                            )
+                    is AppServerEvent.Failure -> {
+                        if (event.fatal) {
+                            client.close()
+                            if (rpc === client) rpc = null
+                            _state.update { state ->
+                                state.copy(
+                                    connectionStatus = ConnectionStatus.ERROR,
+                                    connectionMessage = event.message,
+                                    notice = event.message,
+                                    pendingApproval = null,
+                                    isTurnRunning = false,
+                                    activeTurnId = null,
+                                    reviewThreadId = null,
+                                    timeline = state.timeline.withRunningItemsCompleted(),
+                                    isBusy = false,
+                                    isComposerCatalogLoading = false,
+                                    isRestoringLastConnection = false,
+                                    startupFailure = false,
+                                )
+                            }
                         } else {
-                            state
+                            _state.update { state ->
+                                when {
+                                    event.threadId == null -> state.copy(notice = event.message)
+                                    state.acceptsThreadEvent(event.threadId) -> state.copy(
+                                        notice = event.message,
+                                        isTurnRunning = false,
+                                        activeTurnId = null,
+                                        reviewThreadId = null,
+                                        pendingApproval = null,
+                                        timeline = state.timeline.withRunningItemsCompleted(),
+                                    )
+                                    else -> state
+                                }
+                            }
                         }
                     }
                     is AppServerEvent.Warning -> _state.update { it.copy(notice = event.message) }
@@ -2216,9 +2662,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshThreads() {
         val client = rpc ?: return
         if (_state.value.activeConnection == null) return
-        val firstPageOnly = _state.value.isDataSaverActive
+        val firstPageOnly = _state.value.isDataSaverActive && !_state.value.dataSaverLoadAllThreads
+        val pageSize = _state.value.dataSaverThreadPageSize
         viewModelScope.launch {
-            runCatching { client.listThreads(firstPageOnly = firstPageOnly) }
+            runCatching {
+                client.listThreads(
+                    firstPageOnly = firstPageOnly,
+                    pageSize = pageSize,
+                )
+            }
                 .onSuccess { fetchedThreads ->
                     _state.update { state ->
                         val refreshedThreads = if (firstPageOnly) {
@@ -2239,7 +2691,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             ?.takeIf { path -> mergedProjects.any { it.path == path } }
                         val selectedThreadId = state.selectedThreadId
                             ?.takeIf { id -> id !in archivedIds }
-                            ?.takeIf { id -> threads.any { it.id == id } }
+                            ?.takeIf { id ->
+                                threads.any { it.id == id } ||
+                                    (state.timeline.isNotEmpty() && state.threads.any { it.id == id })
+                            }
                             ?: state.selectedThreadId?.takeIf { id ->
                                 id !in archivedIds &&
                                     state.isTurnRunning &&
@@ -2326,7 +2781,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun markConnectionLost(error: Throwable) {
+        eventJob?.cancel()
+        eventJob = null
+        rpc?.close()
+        rpc = null
+        val message = friendlyError(error)
+        _state.update { state ->
+            state.copy(
+                connectionStatus = ConnectionStatus.ERROR,
+                connectionMessage = message,
+                notice = message,
+                pendingApproval = null,
+                isTurnRunning = false,
+                activeTurnId = null,
+                reviewThreadId = null,
+                timeline = state.timeline.withRunningItemsCompleted(),
+                isBusy = false,
+                isComposerCatalogLoading = false,
+                isRestoringLastConnection = false,
+                startupFailure = false,
+            )
+        }
+    }
+
     private fun showError(error: Throwable) {
+        if (error.isConnectionFailure()) {
+            markConnectionLost(error)
+            return
+        }
         _state.update { it.copy(isBusy = false, notice = friendlyError(error)) }
     }
 
@@ -2343,14 +2826,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             message.contains("ENETUNREACH", ignoreCase = true) ||
                 message.contains("network is unreachable", ignoreCase = true) ||
                 message.contains("no route to host", ignoreCase = true) ->
-                "网络不可达。请确认手机与电脑在同一局域网或 WireGuard 连接已建立。"
-            message.contains("timed out", ignoreCase = true) -> "连接超时，请检查主机、端口、VPN 和防火墙。"
+                "网络不可达。请确认手机与电脑之间的网络连接正常。"
+            message.contains("timed out", ignoreCase = true) -> "连接超时，请检查主机、端口和防火墙。"
             message.contains("refused", ignoreCase = true) -> "SSH 连接被拒绝，请确认 sshd 正在监听。"
             message.contains("connection abort", ignoreCase = true) ||
                 message.contains("connection reset", ignoreCase = true) ||
                 message.contains("broken pipe", ignoreCase = true) ||
-                message.contains("connection lost", ignoreCase = true) ->
-                "SSH 连接中断（手机休眠或网络切换会断开连接）。请返回主机列表重新连接。"
+            message.contains("connection lost", ignoreCase = true) ||
+            message.contains("not connected", ignoreCase = true) ||
+            message.contains("socket closed", ignoreCase = true) ->
+                "SSH 连接中断（手机休眠或网络切换会断开连接）。请点击重新连接。"
             else -> message
         }
     }
@@ -2382,7 +2867,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 private const val MAX_REMOTE_IMAGE_BYTES = 30L * 1024 * 1024
 private const val MAX_REMOTE_FILE_BYTES = 200L * 1024 * 1024
 private const val REMOTE_ASSET_TIMEOUT_MS = 120_000L
-private const val DATA_SAVER_HISTORY_TURNS = 2
+private const val REMOTE_UPLOAD_RETENTION_DAYS = 7
+private const val LOCAL_CACHE_RETENTION_DAYS = 7L
+private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+
+internal fun pruneCacheDirectory(root: File, cutoffMillis: Long) {
+    if (!root.isDirectory) return
+    root.listFiles()?.forEach { entry ->
+        if (entry.isDirectory) {
+            entry.listFiles()?.forEach { child ->
+                if (child.lastModified() < cutoffMillis) child.delete()
+            }
+            if (entry.listFiles().isNullOrEmpty()) entry.delete()
+        } else if (entry.lastModified() < cutoffMillis) {
+            entry.delete()
+        }
+    }
+}
 
 internal fun remoteAssetCacheFile(application: Application, remotePath: String): File {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -2409,10 +2910,27 @@ private data class ConnectionBootstrap(
     val permissionProfiles: List<com.codex.remote.domain.RemotePermissionProfile>,
 )
 
+private data class UploadPlan(
+    val remoteDirectory: String,
+    val files: List<Pair<ComposerFileAttachment, String>>,
+)
+
+private data class ReconnectRestore(
+    val connectionId: String,
+    val thread: RemoteThread?,
+    val projectPath: String?,
+)
+
 internal fun AppUiState.acceptsThreadEvent(threadId: String?): Boolean =
-    selectedThreadId != null && selectedThreadId == threadId
+    threadId != null && (threadId == selectedThreadId || threadId == reviewThreadId)
 
 internal const val PROJECT_PICKER_ROOT = "/Volumes/codexhub"
+
+internal fun onboardingRootStartPath(projectRoot: String): String {
+    val normalized = projectRoot.trim().trimEnd('/').ifBlank { "/" }
+    if (normalized == "/") return "/"
+    return normalized.substringBeforeLast('/', "").ifBlank { "/" }
+}
 
 internal fun remotePathWithinRoot(root: String, path: String): Boolean {
     val normalizedRoot = root.trimEnd('/')
@@ -2430,6 +2948,27 @@ internal fun Throwable.isUnsupportedRpcMethod(method: String): Boolean =
             (message.contains(method, ignoreCase = true) &&
                 listOf("unsupported method", "method not found", "unknown method", "not implemented")
                     .any { marker -> message.contains(marker, ignoreCase = true) })
+    }
+
+internal fun Throwable.isConnectionFailure(): Boolean =
+    generateSequence(this) { it.cause }.any { error ->
+        val message = error.message.orEmpty()
+        error is EOFException ||
+            error is SocketException ||
+            error is ClosedChannelException ||
+            listOf(
+                "not connected",
+                "connection abort",
+                "connection reset",
+                "connection is closed",
+                "channel is closed",
+                "channel closed",
+                "broken pipe",
+                "connection lost",
+                "socket closed",
+                "session is down",
+                "transport is closed",
+            ).any { marker -> message.contains(marker, ignoreCase = true) }
     }
 
 private data class ComposerCatalog(
@@ -2486,6 +3025,38 @@ private fun String.isRemoteThreadActive(): Boolean =
 
 private fun connectionSummary(projects: Int, threads: Int, codexVersion: String): String = buildString {
     if (codexVersion.isNotBlank()) append("Codex $codexVersion")
+}
+
+internal fun remoteUploadDirectory(base: String): String {
+    val separator = if ('\\' in base && '/' !in base) '\\' else '/'
+    return base.trimEnd('/', '\\') + separator + "remote-uploads" + separator + UUID.randomUUID()
+}
+
+internal fun safeRemoteUploadName(index: Int, displayName: String): String {
+    val safe = displayName
+        .replace(Regex("""[\\/:*?"<>|\p{Cntrl}]+"""), "_")
+        .trim('_', '.', ' ')
+        .takeLast(120)
+        .ifBlank { "file" }
+    return "${(index + 1).toString().padStart(2, '0')}-$safe"
+}
+
+internal fun promptWithUploadedFiles(
+    prompt: String,
+    files: List<Pair<ComposerFileAttachment, String>>,
+): String = buildString {
+    if (prompt.isNotBlank()) {
+        append(prompt)
+        append("\n\n")
+    }
+    append("已从 Android 上传以下文件：")
+    files.forEach { (attachment, remotePath) ->
+        append("\n- ")
+        append(attachment.displayName)
+        append(": ")
+        append(remotePath)
+    }
+    append("\n请使用远端文件工具读取这些文件。")
 }
 
 internal fun remoteChildPath(root: String, child: String): String {

@@ -9,11 +9,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.codex.remote.AppViewModel
 import com.codex.remote.ui.screens.ConnectionsScreen
+import com.codex.remote.ui.screens.OnboardingScreen
 import com.codex.remote.ui.screens.SettingsScreen
 import com.codex.remote.ui.screens.RemoteSettingsScreen
 import com.codex.remote.ui.screens.StartupFailureScreen
 import com.codex.remote.ui.screens.StartupSplashScreen
 import com.codex.remote.ui.screens.WorkspaceScreen
+import com.codex.remote.ui.theme.CodexRemoteTheme
 import com.codex.remote.ui.theme.ProvideFontScale
 import kotlinx.coroutines.delay
 
@@ -29,11 +31,28 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
     }
     val checkingStartupConnection = state.isRestoringLastConnection
 
-    ProvideFontScale(state.fontSettings.interfaceScale) {
-        if (checkingStartupConnection || !splashMinimumElapsed) {
+    CodexRemoteTheme(themeMode = state.themeMode) {
+        ProvideFontScale(state.fontSettings.interfaceScale) {
+            if (!state.initialStateLoaded || checkingStartupConnection || !splashMinimumElapsed) {
             StartupSplashScreen(
                 checkingConnection = checkingStartupConnection,
                 host = state.activeConnection?.host,
+            )
+        } else if (state.showOnboarding && !state.onboardingCompleted) {
+            OnboardingScreen(
+                state = state,
+                onDraftChange = viewModel::updateOnboardingDraft,
+                onStepChange = viewModel::setOnboardingStep,
+                onSubmitConnection = viewModel::submitOnboardingConnection,
+                onRetryConnection = viewModel::retryOnboardingConnection,
+                onEditConnection = viewModel::editOnboardingConnection,
+                onComplete = viewModel::completeOnboarding,
+                onSetDataSaverMode = viewModel::setDataSaverMode,
+                onSaveCustomDataSaver = viewModel::saveCustomDataSaverSettings,
+                onNavigateRoot = viewModel::navigateRootPicker,
+                onChooseRoot = viewModel::chooseRootDirectory,
+                onTrustHostKey = viewModel::trustPendingHostKey,
+                onRejectHostKey = viewModel::rejectPendingHostKey,
             )
         } else if (state.startupFailure) {
             StartupFailureScreen(
@@ -73,12 +92,15 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onCloseRootPicker = viewModel::closeRootPicker,
                 onOpenRemoteSettings = viewModel::openRemoteSettings,
                 onSaveFontSettings = viewModel::saveFontSettings,
+                onSetThemeMode = viewModel::setThemeMode,
                 onSetDataSaverMode = viewModel::setDataSaverMode,
+                onSaveCustomDataSaverSettings = viewModel::saveCustomDataSaverSettings,
             )
         } else {
             WorkspaceScreen(
             state = state,
             onOpenConnections = { viewModel.showConnections(true) },
+            onReconnect = viewModel::reconnectActiveConnection,
             onNewThread = viewModel::newThread,
             onSelectThread = viewModel::selectThread,
             onLoadOlderHistory = viewModel::loadOlderHistory,
@@ -89,6 +111,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onDeleteArchivedThread = viewModel::deleteArchivedThread,
             onSetThreadPinned = viewModel::setThreadPinned,
             onSend = viewModel::sendMessage,
+            onComposerSubmissionRestored = viewModel::clearFailedComposerSubmission,
             onStop = viewModel::interruptTurn,
             onCompactThread = viewModel::compactThread,
             onForkThread = viewModel::forkThread,
@@ -128,6 +151,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onDismissNotice = viewModel::clearNotice,
             onFetchRemoteAsset = viewModel::requestRemoteAsset,
         )
+            }
         }
     }
 }

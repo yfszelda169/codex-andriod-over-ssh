@@ -15,7 +15,7 @@ Audit baseline:
 | Data saver | Optional off / metered-only / always policy limits the first thread page, initial history to two turns, archived prefetching, and automatic image downloads. |
 | Thread lifecycle | Start, paginated resume, rename, pin, archive, browse archived tasks, unarchive, permanently delete, fork, and compact. |
 | Turns | Load the latest five full turns first, fetch older pages at the top with `thread/turns/list`, preserve scroll position, start, stream, steer, interrupt, and render every current `ThreadItem` variant. |
-| Composer | Desktop-style plus menu, remote file/folder references, Android image input, Goal/Plan actions, remote skill/plugin `$` mentions, slash commands, model, reasoning, service tier, collaboration mode, and permissions. |
+| Composer | Desktop-style plus menu, remote file/folder references, Android image input, generic Android file upload over SFTP, Goal/Plan actions, remote skill/plugin `$` mentions, slash commands, model, reasoning, service tier, collaboration mode, and permissions. |
 | Commands | `/compact`, `/feedback`, `/fork`, `/goal`, `/init`, `/mcp`, `/model`, `/new`, `/plan`, `/reasoning`, `/review-mode`, and `/status`, plus task-management shortcuts. |
 | Goals | Desktop-style removable Goal marker for the next composer submission, plus read, create, edit, pause, resume, clear, and continue persisted remote goals. |
 | Review and file changes | Start inline reviews and render structured, expandable changed-file summaries in the conversation. There is no separate Changes tab. |
@@ -39,7 +39,7 @@ Audit baseline:
 ### Composer and media
 
 - Fuzzy remote file search across the project. The current picker browses remote directories and inserts `@file` references, but it does not yet provide desktop's ranked workspace-wide search.
-- Generic outbound file attachments, audio attachments, dictation, realtime voice, and rich generated-media viewers.
+- Audio attachments, dictation, realtime voice, and rich generated-media viewers.
 - Temporary `/side` chats, Memories controls, personality selection, and auto-review-denial approval shortcuts.
 - Historical-turn fork selection through `thread/fork.lastTurnId`; current fork copies the complete task.
 

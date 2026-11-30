@@ -96,7 +96,11 @@ sealed interface AppServerEvent {
         val settings: RemoteThreadSettingsSnapshot,
     ) : AppServerEvent
     data class LoginCompleted(val success: Boolean, val error: String?) : AppServerEvent
-    data class Failure(val message: String, val threadId: String? = null) : AppServerEvent
+    data class Failure(
+        val message: String,
+        val threadId: String? = null,
+        val fatal: Boolean = false,
+    ) : AppServerEvent
     data class Warning(val message: String) : AppServerEvent
     data class Diagnostic(val message: String) : AppServerEvent
 }
@@ -132,20 +136,37 @@ class CodexRpcClient(
         )
     }
 
-    suspend fun listThreads(firstPageOnly: Boolean = false): List<RemoteThread> =
-        listThreads(archived = false, firstPageOnly = firstPageOnly)
+    suspend fun listThreads(
+        firstPageOnly: Boolean = false,
+        pageSize: Int = THREAD_PAGE_SIZE,
+    ): List<RemoteThread> =
+        listThreads(archived = false, firstPageOnly = firstPageOnly, pageSize = pageSize)
 
-    suspend fun listArchivedThreads(firstPageOnly: Boolean = false): List<RemoteThread> =
-        listThreads(archived = true, firstPageOnly = firstPageOnly)
+    suspend fun listArchivedThreads(
+        firstPageOnly: Boolean = false,
+        pageSize: Int = THREAD_PAGE_SIZE,
+    ): List<RemoteThread> =
+        listThreads(archived = true, firstPageOnly = firstPageOnly, pageSize = pageSize)
 
-    private suspend fun listThreads(archived: Boolean, firstPageOnly: Boolean): List<RemoteThread> {
+    private suspend fun listThreads(
+        archived: Boolean,
+        firstPageOnly: Boolean,
+        pageSize: Int,
+    ): List<RemoteThread> {
+        val normalizedPageSize = pageSize.coerceIn(1, THREAD_PAGE_SIZE)
         if (firstPageOnly) {
-            return request("thread/list", threadListParams(cursor = null, archived = archived))
+            return request(
+                "thread/list",
+                threadListParams(cursor = null, archived = archived, pageSize = normalizedPageSize),
+            )
                 .array("data")
                 .mapNotNull(::parseThread)
         }
         return collectAllThreadPages { cursor ->
-            val result = request("thread/list", threadListParams(cursor, archived))
+            val result = request(
+                "thread/list",
+                threadListParams(cursor, archived, pageSize = normalizedPageSize),
+            )
             ThreadPage(
                 threads = result.array("data").mapNotNull(::parseThread),
                 nextCursor = result.string("nextCursor"),
@@ -179,6 +200,17 @@ class CodexRpcClient(
 
     suspend fun downloadRemoteFile(path: String, destination: File, maxBytes: Long) {
         transport.downloadFile(path, destination, maxBytes)
+    }
+
+    suspend fun uploadRemoteFile(
+        localFile: File,
+        remoteDirectory: String,
+        remoteName: String,
+        maxBytes: Long,
+    ): String = transport.uploadFile(localFile, remoteDirectory, remoteName, maxBytes)
+
+    suspend fun cleanupRemoteUploads(codexHome: String, retentionDays: Int) {
+        transport.cleanupRemoteUploads(codexHome, retentionDays)
     }
 
     suspend fun createRemoteDirectory(path: String) {
@@ -322,13 +354,24 @@ class CodexRpcClient(
                 permissionProfile,
             ),
         )
-        val threadElement = result["thread"] ?: throw RpcException("thread/fork 未返回 thread")
-        val thread = parseThread(threadElement) ?: throw RpcException("thread/fork 返回了无效 thread")
-        val threadObject = threadElement.asObject()
+        var threadElement = result["thread"] ?: throw RpcException("thread/fork 未返回 thread")
+        var thread = parseThread(threadElement) ?: throw RpcException("thread/fork 返回了无效 thread")
+        var turns = threadElement.asObject()?.array("turns").orEmpty()
+        if (turns.isEmpty()) {
+            val loaded = request("thread/read", buildJsonObject {
+                put("threadId", thread.id)
+                put("includeTurns", true)
+            }).obj("thread")
+            if (loaded != null) {
+                threadElement = loaded
+                thread = parseThread(threadElement) ?: thread
+                turns = threadElement.asObject()?.array("turns").orEmpty()
+            }
+        }
         return ForkedRemoteThread(
             thread = thread,
             session = RemoteThreadSession(
-                timeline = threadObject?.array("turns").orEmpty()
+                timeline = turns
                     .flatMap { it.asObject()?.array("items").orEmpty() }
                     .mapNotNull(::parseTimelineItem),
                 model = result.string("model") ?: model,
@@ -606,8 +649,8 @@ class CodexRpcClient(
         collaborationMode: RemoteCollaborationMode?,
         mentions: List<ComposerMention> = emptyList(),
         attachments: List<ComposerImageAttachment> = emptyList(),
-    ) {
-        request(
+    ): String? {
+        val result = request(
             "turn/start",
             turnStartParams(
                 threadId,
@@ -624,6 +667,7 @@ class CodexRpcClient(
                 attachments,
             ),
         )
+        return result.obj("turn")?.string("id")
     }
 
     suspend fun steerTurn(
@@ -741,11 +785,11 @@ class CodexRpcClient(
                 val params = message.obj("params") ?: buildJsonObject {}
                 if (id != null) handleServerRequest(id, method, params) else handleNotification(method, params)
             }
-            _events.emit(AppServerEvent.Failure("远端 app-server 已断开"))
+            _events.emit(AppServerEvent.Failure("远端 app-server 已断开", fatal = true))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            _events.emit(AppServerEvent.Failure(error.message ?: "SSH 数据流已中断"))
+            _events.emit(AppServerEvent.Failure(error.message ?: "SSH 数据流已中断", fatal = true))
         } finally {
             val error = RpcException("远端连接已关闭")
             pending.values.forEach { it.completeExceptionally(error) }
@@ -1009,8 +1053,12 @@ class CodexRpcClient(
             return cursor
         }
 
-        internal fun threadListParams(cursor: String?, archived: Boolean = false): JsonObject = buildJsonObject {
-            put("limit", THREAD_PAGE_SIZE)
+        internal fun threadListParams(
+            cursor: String?,
+            archived: Boolean = false,
+            pageSize: Int = THREAD_PAGE_SIZE,
+        ): JsonObject = buildJsonObject {
+            put("limit", pageSize.coerceIn(1, THREAD_PAGE_SIZE))
             put("sortKey", "updated_at")
             put("sortDirection", "desc")
             put("archived", archived)

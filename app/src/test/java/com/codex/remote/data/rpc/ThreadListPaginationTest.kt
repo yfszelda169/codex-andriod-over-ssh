@@ -56,6 +56,25 @@ class ThreadListPaginationTest {
     }
 
     @Test
+    fun customDataSaverPageSizeStaysWithinTheRpcLimit() {
+        assertEquals(
+            50,
+            CodexRpcClient.threadListParams(cursor = null, pageSize = 50)
+                .getValue("limit").jsonPrimitive.content.toInt(),
+        )
+        assertEquals(
+            100,
+            CodexRpcClient.threadListParams(cursor = null, pageSize = 500)
+                .getValue("limit").jsonPrimitive.content.toInt(),
+        )
+        assertEquals(
+            1,
+            CodexRpcClient.threadListParams(cursor = null, pageSize = 0)
+                .getValue("limit").jsonPrimitive.content.toInt(),
+        )
+    }
+
+    @Test
     fun threadStartUsesOnlyFieldsFromTheOfficialSchema() {
         val params = CodexRpcClient.threadStartParams(
             cwd = "/workspace/repo",

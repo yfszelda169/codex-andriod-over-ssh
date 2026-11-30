@@ -90,6 +90,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
@@ -178,6 +179,7 @@ import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.ComposerMention
 import com.codex.remote.domain.ComposerMentionKind
 import com.codex.remote.domain.ComposerImageAttachment
+import com.codex.remote.domain.ComposerFileAttachment
 import com.codex.remote.domain.ComposerTriggerKind
 import com.codex.remote.domain.FileChangeSummary
 import com.codex.remote.domain.PermissionMode
@@ -199,14 +201,12 @@ import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.composerToken
 import com.codex.remote.domain.findComposerTrigger
 import com.codex.remote.domain.isDataSaverActive
+import com.codex.remote.domain.shouldAutoFetchRemoteImages
 import com.codex.remote.domain.remoteFileReferences
 import com.codex.remote.domain.remoteHomePath
 import com.codex.remote.domain.remoteImageReferences
 import com.codex.remote.domain.replaceComposerTrigger
 import com.codex.remote.domain.rewriteRemoteImageSources
-import com.codex.remote.ui.theme.CodexGreen
-import com.codex.remote.ui.theme.DiffGreen
-import com.codex.remote.ui.theme.DiffRed
 import com.codex.remote.ui.theme.LocalConversationFontScale
 import com.codex.remote.ui.theme.MonoText
 import com.codex.remote.ui.theme.ProvideFontScale
@@ -221,7 +221,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import java.text.DateFormat
 import java.util.Date
 
@@ -242,6 +244,7 @@ private val LocalRemoteAssetUiContext = staticCompositionLocalOf { RemoteAssetUi
 fun WorkspaceScreen(
     state: AppUiState,
     onOpenConnections: () -> Unit,
+    onReconnect: () -> Unit,
     onNewThread: () -> Unit,
     onSelectThread: (RemoteThread) -> Unit,
     onLoadOlderHistory: () -> Unit,
@@ -251,7 +254,8 @@ fun WorkspaceScreen(
     onUnarchiveThread: (RemoteThread) -> Unit,
     onDeleteArchivedThread: (RemoteThread) -> Unit,
     onSetThreadPinned: (RemoteThread, Boolean) -> Unit,
-    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, Boolean) -> Unit,
+    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
+    onComposerSubmissionRestored: () -> Unit,
     onStop: () -> Unit,
     onCompactThread: () -> Unit,
     onForkThread: () -> Unit,
@@ -341,6 +345,8 @@ fun WorkspaceScreen(
                     showMenu = false,
                     onMenu = {},
                     onSend = onSend,
+                    onComposerSubmissionRestored = onComposerSubmissionRestored,
+                    onReconnect = onReconnect,
                     onStop = onStop,
                     onLoadOlderHistory = onLoadOlderHistory,
                     onCompactThread = onCompactThread,
@@ -423,6 +429,8 @@ fun WorkspaceScreen(
                     showMenu = true,
                     onMenu = { scope.launch { drawerState.open() } },
                     onSend = onSend,
+                    onComposerSubmissionRestored = onComposerSubmissionRestored,
+                    onReconnect = onReconnect,
                     onStop = onStop,
                     onLoadOlderHistory = onLoadOlderHistory,
                     onCompactThread = onCompactThread,
@@ -860,7 +868,9 @@ private fun WorkspaceContent(
     state: AppUiState,
     showMenu: Boolean,
     onMenu: () -> Unit,
-    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, Boolean) -> Unit,
+    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
+    onComposerSubmissionRestored: () -> Unit,
+    onReconnect: () -> Unit,
     onStop: () -> Unit,
     onLoadOlderHistory: () -> Unit,
     onCompactThread: () -> Unit,
@@ -912,7 +922,7 @@ private fun WorkspaceContent(
         homePath = remoteHomePath(state.remoteServer?.codexHome),
         platform = state.activeConnection?.platform ?: RemotePlatform.AUTO,
         assets = state.remoteAssets,
-        autoFetchImages = !state.isDataSaverActive,
+        autoFetchImages = state.shouldAutoFetchRemoteImages,
         onFetch = onFetchRemoteAsset,
         onOpenFile = { reference ->
             selectedRemoteFile = reference
@@ -993,7 +1003,10 @@ private fun WorkspaceContent(
         title = "连接失败",
                 detail = state.connectionMessage,
                 loading = false,
-                action = onOpenConnections,
+                action = onReconnect,
+                actionLabel = "重新连接",
+                secondaryAction = onOpenConnections,
+                secondaryActionLabel = "连接列表",
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
             ConnectionStatus.CONNECTED -> when {
@@ -1035,6 +1048,7 @@ private fun WorkspaceContent(
                             Composer(
                                 state = state,
                                 onSend = onSend,
+                                onComposerSubmissionRestored = onComposerSubmissionRestored,
                                 onStop = onStop,
                                 onCompactThread = onCompactThread,
                                 onForkThread = onForkThread,
@@ -1083,7 +1097,9 @@ private fun WorkspaceContent(
         title = "已断开",
                 detail = state.activeConnection?.name.orEmpty(),
                 loading = false,
-                action = onOpenConnections,
+                action = onReconnect,
+                actionLabel = "重新连接",
+                secondaryAction = onOpenConnections,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
@@ -1656,7 +1672,18 @@ private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
             autoCollapseOnComplete = true,
         )
         TimelineKind.COMMAND -> ExpandableTool(
-        modifier, Icons.Outlined.Terminal, "运行了一个命令", commandBodyForDisplay(item.title, item.body), item.status,
+        modifier,
+        Icons.Outlined.Terminal,
+        if (item.id.startsWith("command-group:")) {
+            item.title.ifBlank { "运行了多个命令" }
+        } else {
+            "运行了一个命令"
+        },
+        commandBodyForDisplay(
+            if (item.id.startsWith("command-group:")) "" else item.title,
+            item.body,
+        ),
+        item.status,
             expansionKey = item.id, mono = true, autoCollapseOnComplete = false,
         )
         TimelineKind.FILE_CHANGE -> FileChangesTool(item, modifier)
@@ -1726,7 +1753,11 @@ private fun FileChangesTool(item: TimelineItem, modifier: Modifier) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (counts.first > 0) {
-                    Text("+${counts.first}", style = MaterialTheme.typography.labelMedium, color = CodexGreen)
+                    Text(
+                        "+${counts.first}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
                     Spacer(Modifier.width(6.dp))
                 }
                 if (counts.second > 0) {
@@ -1802,8 +1833,10 @@ private fun FileChangeBlock(change: FileChangeSummary) {
             ) {
                 change.diff.lineSequence().forEach { line ->
                     val background = when {
-                        line.startsWith("+") && !line.startsWith("+++") -> DiffGreen.copy(alpha = 0.55f)
-                        line.startsWith("-") && !line.startsWith("---") -> DiffRed.copy(alpha = 0.55f)
+                        line.startsWith("+") && !line.startsWith("+++") ->
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        line.startsWith("-") && !line.startsWith("---") ->
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                         else -> Color.Transparent
                     }
                     Text(
@@ -2413,7 +2446,8 @@ private fun String.isEscapedAt(index: Int): Boolean {
 @Composable
 private fun Composer(
     state: AppUiState,
-    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, Boolean) -> Unit,
+    onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
+    onComposerSubmissionRestored: () -> Unit,
     onStop: () -> Unit,
     onCompactThread: () -> Unit,
     onForkThread: () -> Unit,
@@ -2444,6 +2478,7 @@ private fun Composer(
     var text by remember(state.selectedThreadId) { mutableStateOf(TextFieldValue()) }
     var selectedMentions by remember(state.selectedThreadId) { mutableStateOf(emptyList<ComposerMention>()) }
     var attachments by remember(state.selectedThreadId) { mutableStateOf(emptyList<ComposerImageAttachment>()) }
+    var fileAttachments by remember(state.selectedThreadId) { mutableStateOf(emptyList<ComposerFileAttachment>()) }
     var attachmentError by remember(state.selectedThreadId) { mutableStateOf<String?>(null) }
     var mentionKindFilter by remember(state.selectedThreadId) { mutableStateOf<ComposerMentionKind?>(null) }
     var modelSettingsMenu by remember(state.selectedThreadId) { mutableStateOf(false) }
@@ -2455,6 +2490,7 @@ private fun Composer(
     var policyMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val composerScope = rememberCoroutineScope()
+    val uploadFileLimitBytes = state.customDataSaverSettings.normalized().uploadFileLimitMb * 1024L * 1024L
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         composerScope.launch {
@@ -2466,6 +2502,40 @@ private fun Composer(
                 attachmentError = error.message ?: "无法附加图片"
             }
         }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        composerScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    readComposerFileAttachment(context, uri, uploadFileLimitBytes)
+                }
+            }
+            result.onSuccess { attachment ->
+                val updated = (fileAttachments + attachment).takeLast(MAX_COMPOSER_FILES)
+                val keepIds = updated.mapTo(mutableSetOf()) { it.id }
+                fileAttachments.filterNot { it.id in keepIds }.forEach { dropped ->
+                    runCatching { File(dropped.localPath).delete() }
+                }
+                fileAttachments = updated
+                attachmentError = null
+            }.onFailure { error ->
+                attachmentError = error.message ?: "无法附加文件"
+            }
+        }
+    }
+    LaunchedEffect(state.failedComposerSubmission?.id, state.selectedThreadId) {
+        val failed = state.failedComposerSubmission ?: return@LaunchedEffect
+        if (failed.threadId != null && failed.threadId != state.selectedThreadId) {
+            return@LaunchedEffect
+        }
+        text = TextFieldValue(failed.text)
+        selectedMentions = failed.mentions
+        attachments = failed.images
+        fileAttachments = failed.files
+        goalModeActive = failed.asGoal
+        attachmentError = "发送失败，内容已恢复到输入框，可以直接重试"
+        onComposerSubmissionRestored()
     }
     val composerMenuProperties = remember { PopupProperties(focusable = false) }
     val selectedModel = state.models.firstOrNull { it.id == state.selectedModel }
@@ -2822,6 +2892,44 @@ private fun Composer(
                             }
                         }
                     }
+                    if (fileAttachments.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                .padding(bottom = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            fileAttachments.forEach { attachment ->
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(30.dp).padding(start = 8.dp, end = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Outlined.AttachFile, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            "${attachment.displayName} · ${formatAttachmentSize(attachment.sizeBytes)}",
+                                            modifier = Modifier.widthIn(max = 190.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                fileAttachments = fileAttachments.filterNot { it.id == attachment.id }
+                                                runCatching { File(attachment.localPath).delete() }
+                                            },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "移除文件", modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     attachmentError?.let { error ->
                         Text(
                             error,
@@ -2900,6 +3008,7 @@ private fun Composer(
                                 },
                                 canBrowseRemoteFiles = cwd.isNotBlank(),
                                 canAttachImage = supportsImages && attachments.size < MAX_COMPOSER_IMAGES,
+                                canAttachFile = fileAttachments.size < MAX_COMPOSER_FILES,
                                 planModeAvailable = planModeAvailable,
                                 onOpen = { addMenuOpen = true },
                                 onDismiss = { addMenuOpen = false },
@@ -2911,6 +3020,10 @@ private fun Composer(
                                 onAttachImage = {
                                     addMenuOpen = false
                                     imagePicker.launch("image/*")
+                                },
+                                onAttachFile = {
+                                    addMenuOpen = false
+                                    filePicker.launch(arrayOf("*/*"))
                                 },
                                 onOpenGoal = {
                                     addMenuOpen = false
@@ -2930,7 +3043,7 @@ private fun Composer(
                                 CompactComposerMenuButton(
                                     modifier = Modifier.testTag("composer-permissions"),
                                     label = permissionModeLabel(state),
-                                    maxLabelWidth = 88.dp,
+                                    maxLabelWidth = 104.dp,
                                     leadingIcon = Icons.Outlined.Tune,
                                     showChevron = false,
                                     labelColor = if (
@@ -2961,6 +3074,7 @@ private fun Composer(
                                     },
                                 )
                             }
+                            Spacer(Modifier.width(4.dp))
                             if (goalModeActive) {
                                 Spacer(Modifier.width(5.dp))
                                 Box(
@@ -2973,6 +3087,7 @@ private fun Composer(
                                     modifier = Modifier.testTag("composer-goal-marker"),
                                 )
                             }
+                            Spacer(Modifier.width(4.dp))
                         }
                         ContextUsageRing(
                             usage = state.threadTokenUsage,
@@ -2988,7 +3103,7 @@ private fun Composer(
                                     effort = state.selectedReasoningEffort,
                                     serviceTier = selectedServiceTier?.name,
                                 ),
-                                maxLabelWidth = 144.dp,
+                                maxLabelWidth = 112.dp,
                                 enabled = state.models.isNotEmpty(),
                                 onClick = {
                                     modelSettingsPage = ModelSettingsPage.ROOT
@@ -3011,7 +3126,7 @@ private fun Composer(
                             )
                         }
                         Spacer(Modifier.width(3.dp))
-                        val hasDraft = text.text.isNotBlank() || attachments.isNotEmpty()
+                        val hasDraft = text.text.isNotBlank() || attachments.isNotEmpty() || fileAttachments.isNotEmpty()
                         val showStop = state.isTurnRunning && !hasDraft
                         Surface(
                             modifier = Modifier.size(34.dp),
@@ -3025,7 +3140,8 @@ private fun Composer(
                                         return@IconButton
                                     }
                                     if (hasDraft) {
-                                        val exactCommand = text.text.trim().takeIf { attachments.isEmpty() }
+                                        val exactCommand = text.text.trim()
+                                            .takeIf { attachments.isEmpty() && fileAttachments.isEmpty() }
                                             ?.takeIf { it.startsWith('/') && it.drop(1).none(Char::isWhitespace) }
                                             ?.drop(1)
                                             ?.let { name -> allSlashCommands.firstOrNull { it.name.equals(name, true) } }
@@ -3036,10 +3152,12 @@ private fun Composer(
                                             val submittedText = inlineGoalObjective ?: text.text
                                             val submittedMentions = selectedMentions
                                             val submittedAttachments = attachments
+                                            val submittedFiles = fileAttachments
                                             val submitAsGoal = goalModeActive || inlineGoalObjective != null
                                             text = TextFieldValue()
                                             selectedMentions = emptyList()
                                             attachments = emptyList()
+                                            fileAttachments = emptyList()
                                             attachmentError = null
                                             mentionKindFilter = null
                                             goalModeActive = false
@@ -3047,6 +3165,7 @@ private fun Composer(
                                                 submittedText,
                                                 submittedMentions,
                                                 submittedAttachments,
+                                                submittedFiles,
                                                 submitAsGoal,
                                             )
                                         }
@@ -3111,11 +3230,13 @@ private fun ComposerAddMenu(
     plugins: List<ComposerMentionOption>,
     canBrowseRemoteFiles: Boolean,
     canAttachImage: Boolean,
+    canAttachFile: Boolean,
     planModeAvailable: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     onBrowseRemoteFiles: () -> Unit,
     onAttachImage: () -> Unit,
+    onAttachFile: () -> Unit,
     onOpenGoal: () -> Unit,
     onPlanMode: () -> Unit,
     onMention: (ComposerMentionOption) -> Unit,
@@ -3138,8 +3259,8 @@ private fun ComposerAddMenu(
             )
             AddMenuItem(
                 icon = Icons.Outlined.FolderOpen,
-                title = "文件和文件夹",
-                description = "选择远端项目中的路径",
+                title = "远端路径",
+                description = "插入远端项目中的文件或目录引用",
                 enabled = canBrowseRemoteFiles,
                 onClick = onBrowseRemoteFiles,
             )
@@ -3149,6 +3270,13 @@ private fun ComposerAddMenu(
                 description = "从 Android 设备添加图片",
                 enabled = canAttachImage,
                 onClick = onAttachImage,
+            )
+            AddMenuItem(
+                icon = Icons.Outlined.AttachFile,
+                title = "本机文件",
+                description = "从 Android 选择文件并上传到远端",
+                enabled = canAttachFile,
+                onClick = onAttachFile,
             )
             AddMenuItem(
                 icon = Icons.Outlined.Flag,
@@ -3242,7 +3370,10 @@ private fun ProjectPickerDialog(
     var requestedFolderPath by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.projectPickerPath, state.isProjectFolderCreating, requestedFolderPath) {
         val requested = requestedFolderPath ?: return@LaunchedEffect
-        if (!state.isProjectFolderCreating && state.projectPickerPath == requested) {
+        if (!state.isProjectFolderCreating &&
+            state.projectFolderCreateError == null &&
+            state.projectPickerPath == requested
+        ) {
             showCreateFolder = false
             folderName = ""
             requestedFolderPath = null
@@ -4796,6 +4927,9 @@ private fun ConnectionState(
     loading: Boolean,
     modifier: Modifier,
     action: (() -> Unit)? = null,
+    actionLabel: String = "连接列表",
+    secondaryAction: (() -> Unit)? = null,
+    secondaryActionLabel: String = "连接列表",
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -4807,7 +4941,11 @@ private fun ConnectionState(
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (action != null) {
                 Spacer(Modifier.height(18.dp))
-                OutlinedButton(onClick = action) { Text("连接列表") }
+                Button(onClick = action) { Text(actionLabel) }
+            }
+            if (secondaryAction != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = secondaryAction) { Text(secondaryActionLabel) }
             }
         }
     }
@@ -4974,7 +5112,7 @@ private fun RemoteDeviceLoginDialog(
 }
 
 @Composable
-private fun HostKeyConfirmationDialog(
+internal fun HostKeyConfirmationDialog(
     host: String,
     fingerprint: String,
     onTrust: () -> Unit,
@@ -5040,9 +5178,24 @@ private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerIma
     if (declaredSize != null && declaredSize!! > MAX_COMPOSER_IMAGE_BYTES) {
         throw IllegalArgumentException("图片不能超过 20 MB")
     }
-    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IllegalArgumentException("无法读取所选图片")
-    if (bytes.size > MAX_COMPOSER_IMAGE_BYTES) throw IllegalArgumentException("图片不能超过 20 MB")
+    val bytes = ByteArrayOutputStream().use { output ->
+        val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("无法读取所选图片")
+        input.use { source ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                total += read
+                if (total > MAX_COMPOSER_IMAGE_BYTES) {
+                    throw IllegalArgumentException("图片不能超过 20 MB")
+                }
+                output.write(buffer, 0, read)
+            }
+        }
+        output.toByteArray()
+    }
     return ComposerImageAttachment(
         displayName = displayName,
         mimeType = mimeType,
@@ -5050,5 +5203,67 @@ private fun readComposerImageAttachment(context: Context, uri: Uri): ComposerIma
     )
 }
 
+private fun readComposerFileAttachment(
+    context: Context,
+    uri: Uri,
+    maxBytes: Long,
+): ComposerFileAttachment {
+    val resolver = context.contentResolver
+    var displayName = "file"
+    var declaredSize: Long? = null
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0) displayName = cursor.getString(nameIndex)?.takeIf(String::isNotBlank) ?: displayName
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+        }
+    }
+    if (declaredSize != null && declaredSize!! > maxBytes) {
+        throw IllegalArgumentException("文件不能超过 ${formatAttachmentSize(maxBytes)}")
+    }
+    val safeName = displayName.replace(Regex("""[\\/:*?"<>|\s]+"""), "_")
+        .trim('_', '.')
+        .takeLast(96)
+        .ifBlank { "file" }
+    val directory = File(context.cacheDir, "composer-files").apply { mkdirs() }
+    val destination = File(directory, "${UUID.randomUUID()}-$safeName")
+    try {
+        val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("无法读取所选文件")
+        input.use { source ->
+            destination.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = source.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalArgumentException("文件不能超过 ${formatAttachmentSize(maxBytes)}")
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        return ComposerFileAttachment(
+            displayName = displayName,
+            mimeType = resolver.getType(uri) ?: "application/octet-stream",
+            localPath = destination.absolutePath,
+            sizeBytes = destination.length(),
+        )
+    } catch (error: Throwable) {
+        destination.delete()
+        throw error
+    }
+}
+
+private fun formatAttachmentSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format("%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
 private const val MAX_COMPOSER_IMAGES = 4
+private const val MAX_COMPOSER_FILES = 5
 private const val MAX_COMPOSER_IMAGE_BYTES = 20 * 1024 * 1024

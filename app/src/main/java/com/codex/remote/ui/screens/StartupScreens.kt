@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +44,6 @@ import androidx.compose.ui.unit.dp
 import com.codex.remote.BuildConfig
 import com.codex.remote.R
 import com.codex.remote.domain.AppUiState
-import com.codex.remote.ui.theme.CodexGreen
-import com.codex.remote.ui.theme.Ink
-import com.codex.remote.ui.theme.WarmBackground
 
 @Composable
 fun StartupSplashScreen(
@@ -58,7 +54,10 @@ fun StartupSplashScreen(
         modifier = Modifier.fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color.White, WarmBackground),
+                    colors = listOf(
+                        MaterialTheme.colorScheme.surface,
+                        MaterialTheme.colorScheme.background,
+                    ),
                     radius = 1_100f,
                 ),
             )
@@ -74,6 +73,7 @@ fun StartupSplashScreen(
             Text(
                 stringResource(R.string.app_name),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(20.dp))
@@ -111,7 +111,7 @@ fun StartupFailureScreen(
     val connection = state.activeConnection
     Box(
         modifier = Modifier.fillMaxSize()
-            .background(WarmBackground)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -137,6 +137,7 @@ fun StartupFailureScreen(
             Text(
                 "连接失败",
                 style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -173,7 +174,7 @@ fun StartupFailureScreen(
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                "常见原因：电脑休眠、IP 或端口变化、WireGuard 断开，或远程 SSH 未启动。",
+                "常见原因：电脑休眠、IP 或端口变化、网络中断，或远程 SSH 未启动。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -212,18 +213,18 @@ private fun StartupMark() {
     Box(
         modifier = Modifier.size(92.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(Ink),
+            .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             Icons.Outlined.Terminal,
             contentDescription = null,
             modifier = Modifier.size(42.dp),
-            tint = Color.White,
+            tint = MaterialTheme.colorScheme.onPrimary,
         )
         Box(
             modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                .size(11.dp).clip(CircleShape).background(CodexGreen),
+                .size(11.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondary),
         )
     }
 }

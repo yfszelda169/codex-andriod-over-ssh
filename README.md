@@ -29,6 +29,7 @@ to the top, with a legacy full-history fallback for older Codex hosts.
 
 - 界面和错误提示已中文化
 - 新增设置页：点击齿轮进入设置，可在其中管理远程主机
+- 支持跟随系统、白色主题和黑色主题
 - 时间线里的命令、思考过程、工具调用和代码审查等过程块默认收起
 - 支持在远端选择项目目录
 - 启用 SSH keep-alive，弱网或切换网络时连接更稳定

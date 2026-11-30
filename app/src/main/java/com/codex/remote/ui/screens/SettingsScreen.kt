@@ -1,5 +1,6 @@
 package com.codex.remote.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DataSaverOn
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.TextFields
@@ -35,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,8 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.codex.remote.BuildConfig
 import com.codex.remote.domain.AppFontSettings
+import com.codex.remote.domain.AppThemeMode
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.ConnectionStatus
+import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
 import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.isDataSaverActive
@@ -72,13 +77,32 @@ fun SettingsScreen(
     onCloseRootPicker: () -> Unit,
     onOpenRemoteSettings: () -> Unit,
     onSaveFontSettings: (AppFontSettings) -> Unit,
+    onSetThemeMode: (AppThemeMode) -> Unit,
     onSetDataSaverMode: (DataSaverMode) -> Unit,
+    onSaveCustomDataSaverSettings: (CustomDataSaverSettings) -> Unit,
 ) {
     var showFontSettings by remember { mutableStateOf(false) }
-    var showDataSaverSettings by remember { mutableStateOf(false) }
+    var showThemeSettings by remember { mutableStateOf(false) }
+    var showDataTransferSettings by remember { mutableStateOf(false) }
+    BackHandler(
+        enabled = !state.isRootPickerOpen && !showFontSettings && !showThemeSettings,
+        onBack = onBack,
+    )
     val fullAccessAllowed = when {
         state.connectionStatus != ConnectionStatus.CONNECTED -> null
         else -> state.permissionProfiles.allowsFullAccessPermission()
+    }
+    if (showDataTransferSettings) {
+        DataTransferSettingsScreen(
+            mode = state.dataSaverMode,
+            isActive = state.isDataSaverActive,
+            isMeteredNetwork = state.isMeteredNetwork,
+            customSettings = state.customDataSaverSettings,
+            onBack = { showDataTransferSettings = false },
+            onSelectMode = onSetDataSaverMode,
+            onSaveCustomSettings = onSaveCustomDataSaverSettings,
+        )
+        return
     }
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -109,6 +133,13 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(start = 56.dp))
             SettingsSectionLabel("本地设置")
             SettingsRow(
+                icon = { Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                title = "外观",
+                subtitle = themeSummary(state.themeMode),
+                onClick = { showThemeSettings = true },
+            )
+            HorizontalDivider(Modifier.padding(start = 56.dp))
+            SettingsRow(
                 icon = { Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(22.dp)) },
                 title = "字号",
                 subtitle = fontSettingsSummary(state.fontSettings),
@@ -117,9 +148,9 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(start = 56.dp))
             SettingsRow(
                 icon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                title = "省流模式",
+                title = "数据传输",
                 subtitle = dataSaverSummary(state),
-                onClick = { showDataSaverSettings = true },
+                onClick = { showDataTransferSettings = true },
             )
             HorizontalDivider(Modifier.padding(start = 56.dp))
             SettingsSwitchRow(
@@ -186,17 +217,31 @@ fun SettingsScreen(
             },
         )
     }
-    if (showDataSaverSettings) {
-        DataSaverSettingsDialog(
-            mode = state.dataSaverMode,
-            isActive = state.isDataSaverActive,
-            onDismiss = { showDataSaverSettings = false },
-            onSelect = {
-                onSetDataSaverMode(it)
-                showDataSaverSettings = false
-            },
+    if (showThemeSettings) {
+        ThemeSettingsDialog(
+            selected = state.themeMode,
+            onDismiss = { showThemeSettings = false },
+            onSelect = onSetThemeMode,
         )
     }
+}
+
+private fun themeSummary(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.SYSTEM -> "跟随系统 · 自动切换浅色和深色"
+    AppThemeMode.LIGHT -> "白色主题 · 始终使用浅色界面"
+    AppThemeMode.DARK -> "黑色主题 · 始终使用深色界面"
+}
+
+private fun themeLabel(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.SYSTEM -> "跟随系统"
+    AppThemeMode.LIGHT -> "白色主题"
+    AppThemeMode.DARK -> "黑色主题"
+}
+
+private fun themeDescription(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.SYSTEM -> "手机切换深色模式时自动跟随"
+    AppThemeMode.LIGHT -> "始终使用明亮的浅色界面"
+    AppThemeMode.DARK -> "始终使用低亮度的深色界面"
 }
 
 private fun fontSettingsSummary(settings: AppFontSettings): String = listOf(
@@ -208,6 +253,49 @@ private fun fontSettingsSummary(settings: AppFontSettings): String = listOf(
 
 private fun fontPercent(scale: Float): String = "${(scale * 100).roundToInt()}%"
 
+@Composable
+private fun ThemeSettingsDialog(
+    selected: AppThemeMode,
+    onDismiss: () -> Unit,
+    onSelect: (AppThemeMode) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("外观") },
+        text = {
+            Column {
+                Text(
+                    "选择跟随系统，或固定使用白色、黑色主题。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AppThemeMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { onSelect(mode) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected == mode, onClick = { onSelect(mode) })
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(themeLabel(mode), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                themeDescription(mode),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("完成") }
+        },
+    )
+}
+
 private fun dataSaverSummary(state: AppUiState): String = when (state.dataSaverMode) {
     DataSaverMode.OFF -> "关闭 · 使用完整会话和历史"
     DataSaverMode.CELLULAR -> if (state.isDataSaverActive) {
@@ -216,78 +304,12 @@ private fun dataSaverSummary(state: AppUiState): String = when (state.dataSaverM
         "仅移动数据 · 当前 Wi‑Fi 使用完整模式"
     }
     DataSaverMode.ALWAYS -> "始终生效 · 首批会话 · 最近 2 轮 · 图片手动下载"
-}
-
-@Composable
-private fun DataSaverSettingsDialog(
-    mode: DataSaverMode,
-    isActive: Boolean,
-    onDismiss: () -> Unit,
-    onSelect: (DataSaverMode) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("省流模式") },
-        text = {
-            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-                Text(
-                    if (isActive) {
-                        "当前已生效：首批最多 100 个会话、最近 2 轮历史、归档不自动加载、远端图片需手动下载。"
-                    } else {
-                        "减少移动网络下的会话、历史和图片传输；Wi‑Fi 默认不启用。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                DataSaverOption(
-                    title = "关闭",
-                    subtitle = "加载完整会话列表和自动图片",
-                    selected = mode == DataSaverMode.OFF,
-                    onClick = { onSelect(DataSaverMode.OFF) },
-                )
-                DataSaverOption(
-                    title = "仅移动数据",
-                    subtitle = "推荐；Wi‑Fi 下仍使用完整模式",
-                    selected = mode == DataSaverMode.CELLULAR,
-                    onClick = { onSelect(DataSaverMode.CELLULAR) },
-                )
-                DataSaverOption(
-                    title = "始终开启",
-                    subtitle = "Wi‑Fi 和移动数据都限制传输",
-                    selected = mode == DataSaverMode.ALWAYS,
-                    onClick = { onSelect(DataSaverMode.ALWAYS) },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-@Composable
-private fun DataSaverOption(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Spacer(Modifier.width(6.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    DataSaverMode.CUSTOM -> if (state.isDataSaverActive) {
+        val pageSize = state.customDataSaverSettings.threadPageSize
+        val pageLabel = if (pageSize == 0) "全部会话" else "$pageSize 条会话"
+        "自定义已生效 · $pageLabel · ${state.customDataSaverSettings.historyTurns} 轮历史"
+    } else {
+        "自定义 · 当前网络使用完整模式"
     }
 }
 
@@ -369,6 +391,11 @@ private fun FontScaleSlider(
             value = value,
             onValueChange = { onValueChange((it * 20).roundToInt() / 20f) },
             valueRange = AppFontSettings.MIN_SCALE..AppFontSettings.MAX_SCALE,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.onSurface,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
         )
     }
 }

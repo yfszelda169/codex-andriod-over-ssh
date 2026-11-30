@@ -32,7 +32,11 @@ import com.codex.remote.data.store.ConnectionStore
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.AuthType
 import com.codex.remote.domain.ComposerImageAttachment
+import com.codex.remote.domain.ComposerFileAttachment
 import com.codex.remote.domain.ComposerMention
+import com.codex.remote.domain.ConnectionStatus
+import com.codex.remote.domain.CustomDataSaverSettings
+import com.codex.remote.domain.FailedComposerSubmission
 import com.codex.remote.domain.FileChangeSummary
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.ReasoningEffortOption
@@ -106,7 +110,7 @@ class WorkspaceDeviceTest {
     }
 
     @Test
-    fun completedTurnCollapsesReasoningCommandsToolsAndFileChangesLive() {
+    fun runningProcessBlocksStayCollapsedUntilTheUserExpandsThem() {
         val runningTimeline = listOf(
             TimelineItem("reasoning", TimelineKind.REASONING, title = "Reasoning", body = "private reasoning", status = "inProgress"),
             TimelineItem("cmd-1", TimelineKind.COMMAND, title = "pwd", body = "/workspace/demo", status = "running"),
@@ -128,35 +132,28 @@ class WorkspaceDeviceTest {
         val state = mutableStateOf(baseState(timeline = runningTimeline, isTurnRunning = true))
         show(state)
 
+        composeRule.onAllNodesWithTag("timeline-tool-body-reasoning").assertCountEquals(0)
+        scrollTo("timeline-tool-reasoning")
+        composeRule.onNodeWithTag("timeline-tool-reasoning").performClick()
         scrollTo("timeline-tool-body-reasoning")
         composeRule.onNodeWithText("private reasoning").assertIsDisplayed()
+
+        composeRule.onAllNodesWithTag("timeline-tool-body-command-group:cmd-1").assertCountEquals(0)
+        scrollTo("timeline-tool-command-group:cmd-1")
+        composeRule.onNodeWithTag("timeline-tool-command-group:cmd-1").performClick()
         scrollTo("timeline-tool-body-command-group:cmd-1")
         composeRule.onNodeWithText("运行了多个命令").assertExists()
         composeRule.onNodeWithText("/workspace/demo", substring = true).assertExists()
+
+        composeRule.onAllNodesWithTag("timeline-tool-body-tool").assertCountEquals(0)
+        scrollTo("timeline-tool-tool")
+        composeRule.onNodeWithTag("timeline-tool-tool").performClick()
         scrollTo("timeline-tool-body-tool")
         composeRule.onNodeWithText("tool details").assertIsDisplayed()
+
         scrollTo("file-changes-files")
+        composeRule.onNodeWithTag("file-changes-files").performClick()
         composeRule.onNodeWithText("+val ready = true").assertExists()
-
-        composeRule.runOnIdle {
-            state.value = state.value.copy(
-                isTurnRunning = false,
-                activeTurnId = null,
-                timeline = runningTimeline.map { it.copy(status = "completed") },
-            )
-        }
-        composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithTag("timeline-tool-body-reasoning").fetchSemanticsNodes().isEmpty()
-        }
-
-        scrollTo("timeline-tool-reasoning")
-        composeRule.onNodeWithText("private reasoning").assertDoesNotExist()
-        scrollTo("timeline-tool-command-group:cmd-1")
-        composeRule.onNodeWithText("/workspace/demo", substring = true).assertDoesNotExist()
-        scrollTo("timeline-tool-tool")
-        composeRule.onNodeWithText("tool details").assertDoesNotExist()
-        scrollTo("file-changes-files")
-        composeRule.onNodeWithText("+val ready = true").assertDoesNotExist()
     }
 
     @Test
@@ -432,11 +429,75 @@ val answer = 42
         composeRule.onNodeWithText("已编辑 2 个文件").performClick()
         composeRule.onNodeWithText("app/src/Main.kt").assertExists()
         composeRule.onNodeWithText("app/src/Status.kt").assertExists()
-        composeRule.onNodeWithText("Modified").assertExists()
-        composeRule.onNodeWithText("Added").assertExists()
+        composeRule.onNodeWithText("修改").assertExists()
+        composeRule.onNodeWithText("新增").assertExists()
         composeRule.onNodeWithText("+2  -1").assertExists()
         composeRule.onAllNodesWithText("Changes").assertCountEquals(0)
         composeRule.onAllNodesWithText("{\"changes\"", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun failedSubmissionRestoresTextAndFileAttachments() {
+        val callbacks = WorkspaceCallbacks()
+        val failed = FailedComposerSubmission(
+            threadId = "thread-a",
+            text = "请重试这条消息",
+            mentions = emptyList(),
+            images = emptyList(),
+            files = listOf(
+                ComposerFileAttachment(
+                    displayName = "report.pdf",
+                    mimeType = "application/pdf",
+                    localPath = "/cache/report.pdf",
+                    sizeBytes = 1234,
+                ),
+            ),
+            asGoal = false,
+        )
+        show(
+            mutableStateOf(baseState().copy(failedComposerSubmission = failed)),
+            callbacks,
+        )
+
+        composeRule.onNodeWithTag(COMPOSER_INPUT).assertExists()
+        composeRule.onNodeWithText("report.pdf", substring = true).assertExists()
+        composeRule.waitUntil(5_000) { callbacks.restoredSubmissions == 1 }
+        assertEquals("请重试这条消息", composerText())
+    }
+
+    @Test
+    fun disconnectedPageOffersReconnectAndConnectionList() {
+        val callbacks = WorkspaceCallbacks()
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    connectionStatus = ConnectionStatus.ERROR,
+                    connectionMessage = "SSH 连接中断",
+                ),
+            ),
+            callbacks,
+        )
+
+        composeRule.onNodeWithText("连接失败").assertIsDisplayed()
+        composeRule.onNodeWithText("重新连接").performClick()
+        composeRule.onNodeWithText("连接列表").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, callbacks.reconnects)
+            assertEquals(1, callbacks.connectionListOpens)
+        }
+    }
+
+    @Test
+    fun disconnectedStatusAlsoOffersReconnect() {
+        val callbacks = WorkspaceCallbacks()
+        show(
+            mutableStateOf(baseState().copy(connectionStatus = ConnectionStatus.DISCONNECTED)),
+            callbacks,
+        )
+
+        composeRule.onNodeWithText("已断开").assertIsDisplayed()
+        composeRule.onNodeWithText("重新连接").performClick()
+        composeRule.runOnIdle { assertEquals(1, callbacks.reconnects) }
     }
 
     private fun scrollTo(tag: String) {
@@ -455,7 +516,8 @@ val answer = 42
             CodexRemoteTheme(darkTheme = false) {
                 WorkspaceScreen(
                     state = state.value,
-                    onOpenConnections = {},
+                    onOpenConnections = { callbacks.connectionListOpens++ },
+                    onReconnect = { callbacks.reconnects++ },
                     onNewThread = {},
                     onSelectThread = {},
                     onLoadOlderHistory = callbacks.onLoadOlder,
@@ -466,6 +528,7 @@ val answer = 42
                     onDeleteArchivedThread = {},
                     onSetThreadPinned = { _, _ -> },
                     onSend = callbacks.onSend,
+                    onComposerSubmissionRestored = { callbacks.restoredSubmissions++ },
                     onStop = {},
                     onCompactThread = {},
                     onForkThread = {},
@@ -577,6 +640,29 @@ class RemoteStateDeviceTest {
             store.delete(second.id)
         }
     }
+
+    @Test
+    fun onboardingAndCustomDataSaverSettingsPersist() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = ConnectionStore(context)
+        val originalCompleted = withTimeout(5_000) { store.onboardingCompleted.first() }
+        val originalCustom = withTimeout(5_000) { store.customDataSaverSettings.first() }
+        val custom = CustomDataSaverSettings(
+            threadPageSize = 30,
+            historyTurns = 3,
+            metadataCacheDays = 1,
+        )
+        try {
+            store.saveOnboardingCompleted(true)
+            store.saveCustomDataSaverSettings(custom)
+
+            assertTrue(withTimeout(5_000) { store.onboardingCompleted.first() })
+            assertEquals(custom, withTimeout(5_000) { store.customDataSaverSettings.first() })
+        } finally {
+            store.saveOnboardingCompleted(originalCompleted)
+            store.saveCustomDataSaverSettings(originalCustom)
+        }
+    }
 }
 
 private class WorkspaceCallbacks {
@@ -584,10 +670,13 @@ private class WorkspaceCallbacks {
     var permissionMode: PermissionMode? = null
     val sentMessages = mutableListOf<Pair<String, Boolean>>()
     var olderLoads: Int = 0
+    var reconnects: Int = 0
+    var connectionListOpens: Int = 0
+    var restoredSubmissions: Int = 0
     var onLoadOlder: () -> Unit = {}
     var onSetGoal: (String) -> Unit = {}
-    var onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, Boolean) -> Unit =
-        { text, _, _, asGoal -> sentMessages += text.trim() to asGoal }
+    var onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit =
+        { text, _, _, _, asGoal -> sentMessages += text.trim() to asGoal }
 }
 
 private fun baseState(
