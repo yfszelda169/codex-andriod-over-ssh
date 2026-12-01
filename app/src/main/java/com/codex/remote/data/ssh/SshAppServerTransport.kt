@@ -14,6 +14,9 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.common.Buffer
 import net.schmizz.sshj.connection.channel.direct.Session
+import net.schmizz.sshj.transport.compression.DelayedZlibCompression
+import net.schmizz.sshj.transport.compression.NoneCompression
+import net.schmizz.sshj.transport.compression.ZlibCompression
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -373,4 +376,9 @@ internal fun androidCompatibleSshConfig() = DefaultSecurityProviderConfig().appl
     keyExchangeFactories = keyExchangeFactories.filterNot {
         it.name.contains("curve25519", ignoreCase = true)
     }
+    compressionFactories = listOf(
+        DelayedZlibCompression.Factory(),
+        ZlibCompression.Factory(),
+        NoneCompression.Factory(),
+    )
 }

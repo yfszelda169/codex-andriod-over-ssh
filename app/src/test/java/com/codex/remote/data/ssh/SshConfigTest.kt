@@ -16,6 +16,13 @@ class SshConfigTest {
     }
 
     @Test
+    fun prefersDelayedSshCompressionWithSafeFallbacks() {
+        val names = androidCompatibleSshConfig().compressionFactories.map { it.name }
+
+        assertEquals(listOf("zlib@openssh.com", "zlib", "none"), names)
+    }
+
+    @Test
     fun posixCommandsUseTheRemoteLoginShell() {
         assertEquals(
             "exec \"\${SHELL:-/bin/sh}\" -lc 'codex --version'",

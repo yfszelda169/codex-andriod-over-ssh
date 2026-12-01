@@ -181,6 +181,34 @@ internal fun DataTransferSettingsScreen(
                 },
             )
             Spacer(Modifier.height(18.dp))
+            TransferSectionLabel("传输层")
+            Surface(
+                shape = RoundedCornerShape(CodexRadius.card),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                    Column {
+                        Text("SSH 压缩", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "优先使用 zlib@openssh.com，远端不支持时自动回退。会话文本、代码和日志收益最大；图片、压缩包通常不会再次缩小。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Surface(
                 shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.surfaceVariant,

@@ -647,11 +647,17 @@ def handle_client(
 ) -> None:
     events.write("connection_open", peer=f"{peer[0]}:{peer[1]}")
     transport = paramiko.Transport(client)
+    transport.use_compression(True)
     transport.get_security_options().kex = ("diffie-hellman-group14-sha256",)
     transport.add_server_key(host_key)
     server = MockSshServer(username, password, events)
     try:
         transport.start_server(server=server)
+        events.write(
+            "ssh_compression",
+            local=transport.local_compression,
+            remote=transport.remote_compression,
+        )
         while transport.is_active():
             channel = transport.accept(1)
             if channel is None:
