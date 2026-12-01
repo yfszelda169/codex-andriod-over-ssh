@@ -199,13 +199,13 @@ class SshAppServerTransportFactory(private val context: Context) {
     suspend fun open(
         connection: SavedConnection,
         secrets: ConnectionSecrets,
-        dataSaverActive: Boolean = false,
+        keepAliveIntervalSeconds: Int = 30,
     ): ActiveSshTransport = withContext(Dispatchers.IO) {
         var observedFingerprint = ""
         val ssh = authenticatedClient(
             connection = connection,
             secrets = secrets,
-            keepAliveIntervalSeconds = if (dataSaverActive) 60 else 30,
+            keepAliveIntervalSeconds = keepAliveIntervalSeconds.coerceIn(15, 120),
         ) { observedFingerprint = it }
         try {
             val remotePlatform = resolvePlatform(ssh, connection.platform)

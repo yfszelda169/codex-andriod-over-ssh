@@ -572,6 +572,7 @@ data class AppUiState(
     val fontSettings: AppFontSettings = AppFontSettings(),
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dataSaverMode: DataSaverMode = DataSaverMode.CELLULAR,
+    val sshKeepAliveSeconds: Int = 30,
     val customDataSaverSettings: CustomDataSaverSettings = CustomDataSaverSettings(),
     val isMeteredNetwork: Boolean = false,
     val pinnedThreadIds: Set<String> = emptySet(),

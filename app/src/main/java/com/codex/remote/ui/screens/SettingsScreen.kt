@@ -87,6 +87,7 @@ fun SettingsScreen(
     onSaveFontSettings: (AppFontSettings) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetDataSaverMode: (DataSaverMode) -> Unit,
+    onSetSshKeepAliveSeconds: (Int) -> Unit,
     onSaveCustomDataSaverSettings: (CustomDataSaverSettings) -> Unit,
     onSetPermissionMode: (PermissionMode) -> Unit,
 ) {
@@ -112,8 +113,10 @@ fun SettingsScreen(
             isActive = state.isDataSaverActive,
             isMeteredNetwork = state.isMeteredNetwork,
             customSettings = state.customDataSaverSettings,
+            sshKeepAliveSeconds = state.sshKeepAliveSeconds,
             onBack = { showDataTransferSettings = false },
             onSelectMode = onSetDataSaverMode,
+            onSetSshKeepAliveSeconds = onSetSshKeepAliveSeconds,
             onSaveCustomSettings = onSaveCustomDataSaverSettings,
         )
         return

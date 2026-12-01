@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -38,6 +39,7 @@ class ConnectionStore(
     private val composerFontScaleKey = floatPreferencesKey("font_scale_composer")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val dataSaverModeKey = stringPreferencesKey("data_saver_mode")
+    private val sshKeepAliveSecondsKey = intPreferencesKey("ssh_keep_alive_seconds")
     private val customDataSaverSettingsKey = stringPreferencesKey("custom_data_saver_settings")
     private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
     private val pinnedThreadIdsKey = stringSetPreferencesKey("pinned_thread_ids")
@@ -132,6 +134,25 @@ class ConnectionStore(
     suspend fun saveDataSaverMode(mode: DataSaverMode) {
         context.connectionDataStore.edit { preferences ->
             preferences[dataSaverModeKey] = mode.name
+        }
+    }
+
+    val sshKeepAliveSeconds: Flow<Int> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences ->
+            (preferences[sshKeepAliveSecondsKey] ?: DEFAULT_SSH_KEEP_ALIVE_SECONDS)
+                .coerceIn(MIN_SSH_KEEP_ALIVE_SECONDS, MAX_SSH_KEEP_ALIVE_SECONDS)
+        }
+
+    suspend fun saveSshKeepAliveSeconds(seconds: Int) {
+        context.connectionDataStore.edit { preferences ->
+            preferences[sshKeepAliveSecondsKey] = seconds.coerceIn(
+                MIN_SSH_KEEP_ALIVE_SECONDS,
+                MAX_SSH_KEEP_ALIVE_SECONDS,
+            )
         }
     }
 
@@ -233,3 +254,7 @@ class ConnectionStore(
         }
     }
 }
+
+internal const val MIN_SSH_KEEP_ALIVE_SECONDS = 15
+internal const val MAX_SSH_KEEP_ALIVE_SECONDS = 120
+internal const val DEFAULT_SSH_KEEP_ALIVE_SECONDS = 30

@@ -122,6 +122,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            store.sshKeepAliveSeconds.collect { seconds ->
+                _state.update { it.copy(sshKeepAliveSeconds = seconds) }
+            }
+        }
+        viewModelScope.launch {
             store.customDataSaverSettings.collect { settings ->
                 _state.update { it.copy(customDataSaverSettings = settings) }
             }
@@ -222,6 +227,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setDataSaverMode(mode: DataSaverMode) {
         _state.update { it.copy(dataSaverMode = mode) }
         viewModelScope.launch { store.saveDataSaverMode(mode) }
+    }
+
+    fun setSshKeepAliveSeconds(seconds: Int) {
+        val normalized = seconds.coerceIn(15, 120)
+        _state.update { it.copy(sshKeepAliveSeconds = normalized) }
+        viewModelScope.launch { store.saveSshKeepAliveSeconds(normalized) }
     }
 
     fun saveCustomDataSaverSettings(settings: CustomDataSaverSettings) {
@@ -460,7 +471,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val transport = transportFactory.open(
                     connection = connection,
                     secrets = secrets,
-                    dataSaverActive = _state.value.isDataSaverActive,
+                    keepAliveIntervalSeconds = _state.value.sshKeepAliveSeconds,
                 )
                 val client = CodexRpcClient(transport)
                 rpc = client

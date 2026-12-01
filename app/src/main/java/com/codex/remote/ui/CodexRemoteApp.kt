@@ -94,6 +94,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onSaveFontSettings = viewModel::saveFontSettings,
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDataSaverMode = viewModel::setDataSaverMode,
+                onSetSshKeepAliveSeconds = viewModel::setSshKeepAliveSeconds,
                 onSaveCustomDataSaverSettings = viewModel::saveCustomDataSaverSettings,
                 onSetPermissionMode = viewModel::setPermissionMode,
             )

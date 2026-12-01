@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,10 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,12 +61,15 @@ internal fun DataTransferSettingsScreen(
     isActive: Boolean,
     isMeteredNetwork: Boolean,
     customSettings: CustomDataSaverSettings,
+    sshKeepAliveSeconds: Int,
     onBack: () -> Unit,
     onSelectMode: (DataSaverMode) -> Unit,
+    onSetSshKeepAliveSeconds: (Int) -> Unit,
     onSaveCustomSettings: (CustomDataSaverSettings) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     var showCustomSettings by remember { mutableStateOf(false) }
+    var keepAliveMenuOpen by remember { mutableStateOf(false) }
     if (showCustomSettings) {
         CustomDataTransferSettingsScreen(
             settings = customSettings,
@@ -205,6 +212,59 @@ internal fun DataTransferSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable { keepAliveMenuOpen = true },
+                shape = RoundedCornerShape(CodexRadius.card),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            ) {
+                Box {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("SSH keepalive", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "${keepAliveDescription(sshKeepAliveSeconds)} · ${sshKeepAliveSeconds} 秒",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            Icons.Outlined.ArrowDropDown,
+                            contentDescription = "选择 keepalive 间隔",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = keepAliveMenuOpen,
+                        onDismissRequest = { keepAliveMenuOpen = false },
+                    ) {
+                        listOf(15, 30, 60, 120).forEach { seconds ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            "$seconds 秒",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                        Text(
+                                            keepAliveDescription(seconds),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    onSetSshKeepAliveSeconds(seconds)
+                                    keepAliveMenuOpen = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -413,4 +473,12 @@ private fun transferStatusText(
     mode == DataSaverMode.CELLULAR -> "当前 Wi‑Fi 使用完整模式"
     mode == DataSaverMode.CUSTOM -> "当前网络使用完整模式，自定义规则将在移动网络生效"
     else -> "当前网络未应用传输限制"
+}
+
+private fun keepAliveDescription(seconds: Int): String = when (seconds) {
+    15 -> "最稳定，后台流量略高"
+    30 -> "推荐"
+    60 -> "省流量"
+    120 -> "极省流量，严格 NAT 环境可能断线"
+    else -> "自定义间隔"
 }
