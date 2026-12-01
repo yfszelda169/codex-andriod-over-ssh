@@ -199,9 +199,14 @@ class SshAppServerTransportFactory(private val context: Context) {
     suspend fun open(
         connection: SavedConnection,
         secrets: ConnectionSecrets,
+        dataSaverActive: Boolean = false,
     ): ActiveSshTransport = withContext(Dispatchers.IO) {
         var observedFingerprint = ""
-        val ssh = authenticatedClient(connection, secrets) { observedFingerprint = it }
+        val ssh = authenticatedClient(
+            connection = connection,
+            secrets = secrets,
+            keepAliveIntervalSeconds = if (dataSaverActive) 60 else 30,
+        ) { observedFingerprint = it }
         try {
             val remotePlatform = resolvePlatform(ssh, connection.platform)
             val codexVersion = readCodexVersion(ssh, remotePlatform)
@@ -233,6 +238,7 @@ class SshAppServerTransportFactory(private val context: Context) {
         secrets: ConnectionSecrets,
         connectTimeoutMillis: Int = 15_000,
         readTimeoutMillis: Int = 30_000,
+        keepAliveIntervalSeconds: Int = 15,
         onFingerprint: (String) -> Unit,
     ): SSHClient {
         val ssh = SSHClient(androidCompatibleSshConfig())
@@ -240,7 +246,7 @@ class SshAppServerTransportFactory(private val context: Context) {
         var changedFingerprint: String? = null
         ssh.connectTimeout = connectTimeoutMillis
         ssh.timeout = readTimeoutMillis
-        ssh.connection.keepAlive.keepAliveInterval = 15
+        ssh.connection.keepAlive.keepAliveInterval = keepAliveIntervalSeconds
         ssh.addHostKeyVerifier(object : HostKeyVerifier {
             override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
                 val actual = sha256Fingerprint(key)

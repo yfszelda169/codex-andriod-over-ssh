@@ -16,6 +16,12 @@ data class RemoteAssetState(
     val error: String? = null,
 )
 
+data class RemoteFileMetadata(
+    val size: Long,
+    val modifiedAtMs: Long,
+    val isFile: Boolean = true,
+)
+
 data class RemoteFileReference(
     val remotePath: String,
     val label: String,

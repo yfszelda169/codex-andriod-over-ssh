@@ -226,6 +226,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 import java.text.DateFormat
 import java.util.Date
@@ -5488,6 +5489,7 @@ private fun readComposerFileAttachment(
         .ifBlank { "file" }
     val directory = File(context.cacheDir, "composer-files").apply { mkdirs() }
     val destination = File(directory, "${UUID.randomUUID()}-$safeName")
+    val digest = MessageDigest.getInstance("SHA-256")
     try {
         val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("无法读取所选文件")
         input.use { source ->
@@ -5502,6 +5504,7 @@ private fun readComposerFileAttachment(
                     if (total > maxBytes) {
                         throw IllegalArgumentException("文件不能超过 ${formatAttachmentSize(maxBytes)}")
                     }
+                    digest.update(buffer, 0, read)
                     output.write(buffer, 0, read)
                 }
             }
@@ -5511,6 +5514,9 @@ private fun readComposerFileAttachment(
             mimeType = resolver.getType(uri) ?: "application/octet-stream",
             localPath = destination.absolutePath,
             sizeBytes = destination.length(),
+            sha256 = digest.digest().joinToString("") { byte ->
+                (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+            },
         )
     } catch (error: Throwable) {
         destination.delete()

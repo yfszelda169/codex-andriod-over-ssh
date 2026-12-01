@@ -227,6 +227,7 @@ data class ComposerFileAttachment(
     val mimeType: String,
     val localPath: String,
     val sizeBytes: Long,
+    val sha256: String = "",
 )
 
 data class FailedComposerSubmission(
@@ -515,6 +516,7 @@ data class AppUiState(
     val isComposerCatalogLoading: Boolean = false,
     val composerCatalogError: String? = null,
     val composerCatalogCwd: String? = null,
+    val composerCatalogUpdatedAtMs: Long = 0,
     val selectedProjectPath: String? = null,
     val selectedThreadId: String? = null,
     val threadGoal: ThreadGoal? = null,

@@ -16,6 +16,8 @@ import com.codex.remote.data.store.ConnectionStore
 import com.codex.remote.domain.RemoteConfigSnapshot
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.Serializable
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.AppFontSettings
 import com.codex.remote.domain.AppThemeMode
@@ -94,6 +96,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTurnStartedAtMs: Long? = null
     private var activeTurnUserItemId: String? = null
     private var refreshThreadsJob: Job? = null
+    private var accountModelsCache: AccountModelsCache? = null
 
     init {
         viewModelScope.launch {
@@ -406,6 +409,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isComposerCatalogLoading = false,
                     composerCatalogError = null,
                     composerCatalogCwd = null,
+                    composerCatalogUpdatedAtMs = 0,
                     selectedProjectPath = null,
                     selectedThreadId = null,
                     threadGoal = null,
@@ -453,13 +457,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val dataSaverPageSize = _state.value.dataSaverThreadPageSize
             runCatching {
                 val secrets = withContext(Dispatchers.IO) { store.decrypt(connection) }
-                val transport = transportFactory.open(connection, secrets)
+                val transport = transportFactory.open(
+                    connection = connection,
+                    secrets = secrets,
+                    dataSaverActive = _state.value.isDataSaverActive,
+                )
                 val client = CodexRpcClient(transport)
                 rpc = client
                 observeEvents(client)
                 val server = withTimeout(20_000) { client.initialize() }
-                val account = withTimeout(20_000) { client.readAccount() }
-                val models = withTimeout(30_000) { client.listModels() }
+                val cachedMetadata = accountModelsCache?.takeIf { cached ->
+                    cached.connectionId == connection.id &&
+                        SystemClock.elapsedRealtime() - cached.cachedAtMs <= ACCOUNT_MODEL_CACHE_MS
+                }
+                val account = cachedMetadata?.account
+                    ?: withTimeout(20_000) { client.readAccount() }
+                val models = cachedMetadata?.models
+                    ?: withTimeout(30_000) { client.listModels() }
+                if (cachedMetadata == null) {
+                    accountModelsCache = AccountModelsCache(
+                        connectionId = connection.id,
+                        account = account,
+                        models = models,
+                        cachedAtMs = SystemClock.elapsedRealtime(),
+                    )
+                }
                 val threads = withTimeout(60_000) {
                     client.listThreads(
                         firstPageOnly = dataSaverActive && !loadAllThreads,
@@ -520,6 +542,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         isComposerCatalogLoading = false,
                         composerCatalogError = null,
                         composerCatalogCwd = null,
+                        composerCatalogUpdatedAtMs = 0,
                         selectedProjectPath = null,
                         isRestoringLastConnection = false,
                         startupFailure = false,
@@ -740,6 +763,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 plugins = emptyList(),
                 composerCatalogError = null,
                 composerCatalogCwd = null,
+                composerCatalogUpdatedAtMs = 0,
                 selectedProjectPath = if (clearActive) null else it.selectedProjectPath,
                 selectedThreadId = null,
                 threadGoal = null,
@@ -1138,16 +1162,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 restoreDraft("请先选择项目目录，再上传文件")
                 return
             }
-            val directory = remoteUploadDirectory(remoteBase)
             UploadPlan(
-                remoteDirectory = directory,
                 files = files.mapIndexed { index, attachment ->
-                    attachment to
-                        "${directory.trimEnd('/', '\\')}/${safeRemoteUploadName(index, attachment.displayName)}"
+                    val directory = remoteUploadDirectory(remoteBase, attachment.sha256)
+                    UploadFilePlan(
+                        attachment = attachment,
+                        remoteDirectory = directory,
+                        remotePath = "${directory.trimEnd('/', '\\')}/${safeRemoteUploadName(index, attachment.displayName)}",
+                    )
                 },
             )
         }
-        val promptForTurn = uploadPlan?.let { promptWithUploadedFiles(prompt, it.files) } ?: prompt
+        val promptForTurn = uploadPlan?.let {
+            promptWithUploadedFiles(prompt, it.files.map { file -> file.attachment to file.remotePath })
+        } ?: prompt
         var submissionThreadId = currentState.selectedThreadId
         viewModelScope.launch {
             val localItemId = "local-${UUID.randomUUID()}"
@@ -1183,14 +1211,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val uploadLimitBytes =
                         currentState.customDataSaverSettings.normalized().uploadFileLimitMb * 1024L * 1024L
-                    uploadPlan.files.forEach { (attachment, remotePath) ->
-                        val remoteName = remotePath.substringAfterLast('/').substringAfterLast('\\')
-                        client.uploadRemoteFile(
-                            localFile = File(attachment.localPath),
-                            remoteDirectory = uploadPlan.remoteDirectory,
-                            remoteName = remoteName,
-                            maxBytes = uploadLimitBytes,
-                        )
+                    uploadPlan.files.forEach { file ->
+                        val remoteName = file.remotePath.substringAfterLast('/').substringAfterLast('\\')
+                        val alreadyUploaded = runCatching {
+                            client.readRemoteFileMetadata(file.remotePath).isFile
+                        }.getOrDefault(false)
+                        if (!alreadyUploaded) {
+                            client.uploadRemoteFile(
+                                localFile = File(file.attachment.localPath),
+                                remoteDirectory = file.remoteDirectory,
+                                remoteName = remoteName,
+                                maxBytes = uploadLimitBytes,
+                            )
+                        }
                     }
                     _state.update { state ->
                         if (state.activeConnection?.id != currentState.activeConnection?.id) {
@@ -2383,17 +2416,82 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val application = getApplication<Application>()
             val destination = withContext(Dispatchers.IO) { remoteAssetCacheFile(application, normalized) }
+            val metadataFile = remoteAssetMetadataFile(destination)
+            val cachedMetadata = withContext(Dispatchers.IO) {
+                readRemoteAssetMetadata(metadataFile)
+            }
             val maxBytes = if (asImage) MAX_REMOTE_IMAGE_BYTES else MAX_REMOTE_FILE_BYTES
-            val result = runCatching {
-                withTimeout(REMOTE_ASSET_TIMEOUT_MS) {
-                    client.downloadRemoteFile(normalized, destination, maxBytes)
+            val remoteMetadataResult = runCatching {
+                withTimeout(REMOTE_ASSET_METADATA_TIMEOUT_MS) {
+                    client.readRemoteFileMetadata(normalized)
                 }
-                RemoteAsset(
-                    remotePath = normalized,
-                    localPath = destination.absolutePath,
-                    displayName = remoteFileDisplayName(normalized),
-                    mimeType = remoteAssetMimeType(normalized),
+            }
+            val remoteMetadata = remoteMetadataResult.getOrNull()?.takeIf { it.isFile }
+            val metadataReliable = remoteMetadata != null &&
+                remoteMetadata.size >= 0L &&
+                remoteMetadata.modifiedAtMs > 0L
+            val metadataError = remoteMetadataResult.exceptionOrNull()
+            val remoteMissing = metadataError?.message.orEmpty().let { message ->
+                message.contains("no such file", ignoreCase = true) ||
+                    message.contains("does not exist", ignoreCase = true) ||
+                    message.contains("cannot find", ignoreCase = true) ||
+                    message.contains("not found", ignoreCase = true)
+            }
+            val cacheDays = _state.value.customDataSaverSettings
+                .normalized()
+                .metadataCacheDays
+                .coerceAtLeast(1)
+            val cacheFresh = cachedMetadata?.verifiedAtMs?.let { verifiedAt ->
+                System.currentTimeMillis() - verifiedAt <= cacheDays * DAY_MILLIS
+            } == true
+            val cacheIdentityMatches = cachedMetadata != null &&
+                cachedMetadata.connectionId == connectionId.orEmpty() &&
+                cachedMetadata.remotePath == normalized
+            val cachedFileUsable = destination.isFile &&
+                destination.length() > 0L &&
+                cacheIdentityMatches
+            val metadataMatches = metadataReliable &&
+                cachedMetadata?.size == remoteMetadata?.size &&
+                cachedMetadata?.modifiedAtMs == remoteMetadata?.modifiedAtMs
+            val reusedCache = cachedFileUsable &&
+                (metadataMatches || (!metadataReliable && cacheFresh && !remoteMissing))
+            val result = if (reusedCache) {
+                Result.success(
+                    RemoteAsset(
+                        remotePath = normalized,
+                        localPath = destination.absolutePath,
+                        displayName = remoteFileDisplayName(normalized),
+                        mimeType = remoteAssetMimeType(normalized),
+                    ),
                 )
+            } else {
+                runCatching {
+                    withTimeout(REMOTE_ASSET_TIMEOUT_MS) {
+                        client.downloadRemoteFile(normalized, destination, maxBytes)
+                    }
+                    RemoteAsset(
+                        remotePath = normalized,
+                        localPath = destination.absolutePath,
+                        displayName = remoteFileDisplayName(normalized),
+                        mimeType = remoteAssetMimeType(normalized),
+                    )
+                }
+            }
+            if (result.isSuccess && (!reusedCache || metadataReliable)) {
+                runCatching {
+                    writeRemoteAssetMetadata(
+                        metadataFile = metadataFile,
+                        metadata = RemoteAssetCacheMetadata(
+                            connectionId = connectionId.orEmpty(),
+                            remotePath = normalized,
+                            size = remoteMetadata?.size ?: destination.length(),
+                            modifiedAtMs = remoteMetadata?.modifiedAtMs
+                                ?: cachedMetadata?.modifiedAtMs
+                                ?: 0L,
+                            verifiedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
             }
             _state.update { state ->
                 if (connectionId != null && state.activeConnection?.id != connectionId) return@update state
@@ -2403,7 +2501,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         next[normalized] = RemoteAssetState(asset = asset)
                     },
                     onFailure = { error ->
-                        runCatching { destination.delete() }
+                        if (!cachedFileUsable) {
+                            runCatching { destination.delete() }
+                            runCatching { metadataFile.delete() }
+                        }
                         Log.w("CodexRemote", "Unable to fetch remote asset $normalized", error)
                         next[normalized] = RemoteAssetState(error = friendlyRemoteAssetError(error))
                     },
@@ -2623,6 +2724,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val models = client.listModels()
                 account to models
             }.onSuccess { (account, models) ->
+                _state.value.activeConnection?.id?.let { connectionId ->
+                    accountModelsCache = AccountModelsCache(
+                        connectionId = connectionId,
+                        account = account,
+                        models = models,
+                        cachedAtMs = SystemClock.elapsedRealtime(),
+                    )
+                }
                 _state.update { state ->
                     val selected = models.firstOrNull { it.id == state.selectedModel }
                         ?: models.firstOrNull { it.isDefault }
@@ -2835,7 +2944,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val state = _state.value
         if (state.isComposerCatalogLoading) return
         val cwd = state.composerCatalogCwdForRequest()
-        if (state.composerCatalogCwd == cwd && state.composerCatalogError == null) return
+        val cacheFresh = SystemClock.elapsedRealtime() - state.composerCatalogUpdatedAtMs <=
+            COMPOSER_CATALOG_CACHE_MS
+        if (state.composerCatalogCwd == cwd && state.composerCatalogError == null && cacheFresh) return
         refreshComposerCatalog()
     }
 
@@ -2853,6 +2964,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isComposerCatalogLoading = false,
                     composerCatalogError = catalog.error,
                     composerCatalogCwd = if (catalog.error == null) cwd else null,
+                    composerCatalogUpdatedAtMs = if (catalog.error == null) {
+                        SystemClock.elapsedRealtime()
+                    } else {
+                        0L
+                    },
                 )
             }
         }
@@ -2925,9 +3041,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 private const val MAX_REMOTE_IMAGE_BYTES = 30L * 1024 * 1024
 private const val MAX_REMOTE_FILE_BYTES = 200L * 1024 * 1024
 private const val REMOTE_ASSET_TIMEOUT_MS = 120_000L
+private const val REMOTE_ASSET_METADATA_TIMEOUT_MS = 8_000L
 private const val REMOTE_UPLOAD_RETENTION_DAYS = 7
 private const val LOCAL_CACHE_RETENTION_DAYS = 7L
 private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+private const val ACCOUNT_MODEL_CACHE_MS = 10L * 60L * 1000L
+private const val COMPOSER_CATALOG_CACHE_MS = 10L * 60L * 1000L
 
 internal fun pruneCacheDirectory(root: File, cutoffMillis: Long) {
     if (!root.isDirectory) return
@@ -2951,6 +3070,38 @@ internal fun remoteAssetCacheFile(application: Application, remotePath: String):
     return File(directory, remoteAssetCacheName(remotePath))
 }
 
+@Serializable
+private data class RemoteAssetCacheMetadata(
+    val connectionId: String,
+    val remotePath: String,
+    val size: Long,
+    val modifiedAtMs: Long,
+    val verifiedAtMs: Long,
+)
+
+private val remoteAssetCacheJson = Json { ignoreUnknownKeys = true }
+
+private fun remoteAssetMetadataFile(destination: File): File =
+    File(destination.parentFile, "${destination.name}.meta")
+
+private fun readRemoteAssetMetadata(file: File): RemoteAssetCacheMetadata? = runCatching {
+    remoteAssetCacheJson.decodeFromString(
+        RemoteAssetCacheMetadata.serializer(),
+        file.readText(Charsets.UTF_8),
+    )
+}.getOrNull()
+
+private fun writeRemoteAssetMetadata(
+    metadataFile: File,
+    metadata: RemoteAssetCacheMetadata,
+) {
+    metadataFile.parentFile?.mkdirs()
+    metadataFile.writeText(
+        remoteAssetCacheJson.encodeToString(RemoteAssetCacheMetadata.serializer(), metadata),
+        Charsets.UTF_8,
+    )
+}
+
 internal fun remoteAssetCacheName(remotePath: String): String =
     remoteFileDisplayName(remotePath)
         .replace(Regex("""[\\/:*?"<>|\s]+"""), "_")
@@ -2968,9 +3119,21 @@ private data class ConnectionBootstrap(
     val permissionProfiles: List<com.codex.remote.domain.RemotePermissionProfile>,
 )
 
+private data class AccountModelsCache(
+    val connectionId: String,
+    val account: RemoteAccount,
+    val models: List<RemoteModel>,
+    val cachedAtMs: Long,
+)
+
 private data class UploadPlan(
+    val files: List<UploadFilePlan>,
+)
+
+private data class UploadFilePlan(
+    val attachment: ComposerFileAttachment,
     val remoteDirectory: String,
-    val files: List<Pair<ComposerFileAttachment, String>>,
+    val remotePath: String,
 )
 
 private data class ReconnectRestore(
@@ -3093,9 +3256,13 @@ private fun connectionSummary(projects: Int, threads: Int, codexVersion: String)
     if (codexVersion.isNotBlank()) append("Codex $codexVersion")
 }
 
-internal fun remoteUploadDirectory(base: String): String {
+internal fun remoteUploadDirectory(base: String, contentHash: String = ""): String {
     val separator = if ('\\' in base && '/' !in base) '\\' else '/'
-    return base.trimEnd('/', '\\') + separator + "remote-uploads" + separator + UUID.randomUUID()
+    val directoryName = contentHash
+        .takeIf(String::isNotBlank)
+        ?.take(32)
+        ?: UUID.randomUUID().toString()
+    return base.trimEnd('/', '\\') + separator + "remote-uploads" + separator + directoryName
 }
 
 internal fun safeRemoteUploadName(index: Int, displayName: String): String {

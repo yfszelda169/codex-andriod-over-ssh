@@ -16,6 +16,7 @@ import com.codex.remote.domain.ReasoningEffortOption
 import com.codex.remote.domain.RemoteAccount
 import com.codex.remote.domain.RemoteCollaborationMode
 import com.codex.remote.domain.RemoteDeviceLogin
+import com.codex.remote.domain.RemoteFileMetadata
 import com.codex.remote.domain.RemoteModel
 import com.codex.remote.domain.RemoteMcpServerStatus
 import com.codex.remote.domain.RemotePlugin
@@ -513,6 +514,11 @@ class CodexRpcClient(
         } else {
             throw error
         }
+    }
+
+    suspend fun readRemoteFileMetadata(path: String): RemoteFileMetadata {
+        val result = request("fs/getMetadata", buildJsonObject { put("path", path) })
+        return parseRemoteFileMetadata(result)
     }
 
     suspend fun startThread(
@@ -1586,6 +1592,15 @@ class CodexRpcClient(
         scope.cancel()
         transport.close()
     }
+}
+
+internal fun parseRemoteFileMetadata(result: JsonObject): RemoteFileMetadata {
+    val metadata = result.obj("metadata") ?: result
+    return RemoteFileMetadata(
+        size = metadata["size"]?.jsonPrimitive?.longOrNull ?: -1L,
+        modifiedAtMs = metadata["modifiedAtMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+        isFile = metadata.booleanOrDefault("isFile", default = true),
+    )
 }
 
 internal data class ThreadPage(

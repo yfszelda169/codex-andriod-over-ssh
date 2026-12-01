@@ -209,6 +209,35 @@ internal fun DataTransferSettingsScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            TransferSectionLabel("缓存与去重")
+            Surface(
+                shape = RoundedCornerShape(CodexRadius.card),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column {
+                        Text("远端文件缓存", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "远端文件大小和修改时间未变时，直接复用手机缓存，不重复下载。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Column {
+                        Text("重复上传去重", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "相同内容的文件已在远端存在时，跳过再次上传。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Surface(
                 shape = RoundedCornerShape(CodexRadius.card),
                 color = MaterialTheme.colorScheme.surfaceVariant,

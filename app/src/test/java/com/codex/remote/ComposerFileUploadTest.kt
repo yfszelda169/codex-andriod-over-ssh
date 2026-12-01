@@ -37,4 +37,15 @@ class ComposerFileUploadTest {
 
         assertTrue(directory.startsWith("/Users/me/.codex/remote-uploads/"))
     }
+
+    @Test
+    fun identicalUploadsReuseTheSameRemoteDirectory() {
+        val hash = "0123456789abcdef0123456789abcdef"
+
+        assertEquals(
+            remoteUploadDirectory("/Users/me/.codex", hash),
+            remoteUploadDirectory("/Users/me/.codex", hash),
+        )
+        assertTrue(remoteUploadDirectory("/Users/me/.codex", hash).endsWith(hash))
+    }
 }

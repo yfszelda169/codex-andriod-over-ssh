@@ -78,6 +78,19 @@ class CodexRpcParsingTest {
     }
 
     @Test
+    fun parsesRemoteFileMetadataForCaching() {
+        val metadata = parseRemoteFileMetadata(
+            json.parseToJsonElement(
+                """{"size":2048,"modifiedAtMs":1785100300000,"isFile":true}""",
+            ).jsonObject,
+        )
+
+        assertEquals(2048L, metadata.size)
+        assertEquals(1_785_100_300_000L, metadata.modifiedAtMs)
+        assertTrue(metadata.isFile)
+    }
+
+    @Test
     fun parsesRemoteModelAndPreservesReasoningOrder() {
         val model = CodexRpcClient.parseModel(
             json.parseToJsonElement(
