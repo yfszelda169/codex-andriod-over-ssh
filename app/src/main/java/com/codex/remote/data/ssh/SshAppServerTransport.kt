@@ -23,7 +23,9 @@ import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
 import java.security.PublicKey
@@ -56,10 +58,13 @@ class ActiveSshTransport internal constructor(
     val fingerprint: String,
     val remotePlatform: RemotePlatform,
     val codexVersion: String,
+    val continuesAfterDisconnect: Boolean,
+    readerInput: InputStream,
+    writerOutput: OutputStream,
 ) : Closeable {
     private val fileTransferMutex = Mutex()
-    val reader: BufferedReader = BufferedReader(InputStreamReader(command.inputStream, Charsets.UTF_8))
-    val writer: BufferedWriter = BufferedWriter(OutputStreamWriter(command.outputStream, Charsets.UTF_8))
+    val reader: BufferedReader = BufferedReader(InputStreamReader(readerInput, Charsets.UTF_8))
+    val writer: BufferedWriter = BufferedWriter(OutputStreamWriter(writerOutput, Charsets.UTF_8))
     val errorReader: BufferedReader = BufferedReader(InputStreamReader(command.errorStream, Charsets.UTF_8))
 
     suspend fun createDirectory(path: String) = withContext(Dispatchers.IO) {
@@ -210,6 +215,26 @@ class SshAppServerTransportFactory(private val context: Context) {
         try {
             val remotePlatform = resolvePlatform(ssh, connection.platform)
             val codexVersion = readCodexVersion(ssh, remotePlatform)
+            val daemonTransport = if (remotePlatform == RemotePlatform.POSIX) {
+                runCatching {
+                    if (daemonAvailable(ssh)) {
+                        openDaemonTransport(
+                            ssh = ssh,
+                            fingerprint = observedFingerprint,
+                            remotePlatform = remotePlatform,
+                            codexVersion = codexVersion,
+                        )
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (daemonTransport != null) {
+                ssh.timeout = 0
+                return@withContext daemonTransport
+            }
             ssh.timeout = 0
             val session = ssh.startSession()
             try {
@@ -221,6 +246,9 @@ class SshAppServerTransportFactory(private val context: Context) {
                     fingerprint = observedFingerprint,
                     remotePlatform = remotePlatform,
                     codexVersion = codexVersion,
+                    continuesAfterDisconnect = false,
+                    readerInput = command.inputStream,
+                    writerOutput = command.outputStream,
                 )
             } catch (error: Throwable) {
                 runCatching { session.close() }
@@ -231,6 +259,47 @@ class SshAppServerTransportFactory(private val context: Context) {
             runCatching { ssh.close() }
             throw error
         }
+    }
+
+    private fun openDaemonTransport(
+        ssh: SSHClient,
+        fingerprint: String,
+        remotePlatform: RemotePlatform,
+        codexVersion: String,
+    ): ActiveSshTransport {
+        val session = ssh.startSession()
+        try {
+            ssh.timeout = WEBSOCKET_HANDSHAKE_TIMEOUT_MILLIS
+            val command = session.exec(daemonAppServerCommand())
+            try {
+                val streams = WebSocketOverSshStreams.connect(
+                    rawInput = command.inputStream,
+                    rawOutput = command.outputStream,
+                )
+                return ActiveSshTransport(
+                    ssh = ssh,
+                    session = session,
+                    command = command,
+                    fingerprint = fingerprint,
+                    remotePlatform = remotePlatform,
+                    codexVersion = codexVersion,
+                    continuesAfterDisconnect = true,
+                    readerInput = streams.input,
+                    writerOutput = streams.output,
+                )
+            } catch (error: Throwable) {
+                runCatching { command.close() }
+                throw error
+            }
+        } catch (error: Throwable) {
+            runCatching { session.close() }
+            throw error
+        }
+    }
+
+    private fun daemonAvailable(ssh: SSHClient): Boolean {
+        val probe = runCommand(ssh, daemonSupportCommand())
+        return probe.exitStatus == 0 && probe.stdout.contains(DAEMON_READY_MARKER)
     }
 
     private fun authenticatedClient(
@@ -360,6 +429,8 @@ class SshAppServerTransportFactory(private val context: Context) {
 
     companion object {
         private const val PROBE_TIMEOUT_SECONDS = 15L
+        private const val WEBSOCKET_HANDSHAKE_TIMEOUT_MILLIS = 8_000
+        private const val DAEMON_READY_MARKER = "__CODEX_DAEMON_READY__"
     }
 }
 
@@ -377,6 +448,17 @@ internal fun appServerCommand(platform: RemotePlatform): String = when (platform
     RemotePlatform.WINDOWS ->
         "powershell.exe -NoLogo -NonInteractive -Command \"& { codex app-server --listen stdio:// }\""
 }
+
+internal fun daemonSupportCommand(): String =
+    "exec \"\${SHELL:-/bin/sh}\" -lc '" +
+        "[ -S \"\$HOME/.codex/app-server-control/app-server-control.sock\" ] && " +
+        "command -v nc >/dev/null 2>&1 && " +
+        "nc -h 2>&1 | grep -q -- \"-U\" && " +
+        "printf \"__CODEX_DAEMON_READY__\"'"
+
+internal fun daemonAppServerCommand(): String =
+    "exec \"\${SHELL:-/bin/sh}\" -lc '" +
+        "exec nc -U \"\$HOME/.codex/app-server-control/app-server-control.sock\"'"
 
 internal fun androidCompatibleSshConfig() = DefaultSecurityProviderConfig().apply {
     keyExchangeFactories = keyExchangeFactories.filterNot {

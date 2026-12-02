@@ -30,8 +30,9 @@ Android UI
 Remote login shell
    |
    | codex app-server --listen stdio://
+   | or: nc -U ~/.codex/app-server-control/app-server-control.sock
    v
-JSONL transport over SSH stdin/stdout
+JSONL over stdio, or WebSocket-over-SSH for an existing daemon
    |
    +-- initialize / initialized
    +-- thread/list (all cursor pages, no cwd filter)
@@ -52,6 +53,14 @@ JSONL transport over SSH stdin/stdout
 
 Agent execution, repository access, authentication, tools and approvals remain
 owned by the remote Codex installation. Android has no local agent runtime.
+
+When a POSIX host exposes the official app-server control socket and `nc`
+supports Unix-domain sockets, the Android client performs the WebSocket
+handshake and frame codec itself. The remote side only runs the system `nc`
+command; no bridge, script, or extra daemon is installed. This mode lets turns
+continue on the host after the phone disconnects. If detection or the handshake
+fails, the client falls back to a new stdio app-server process and exposes the
+continuation setup hint in the UI.
 
 ## Host-wide discovery
 
@@ -97,7 +106,9 @@ whose OAuth provider redirects to loopback must configure a reachable
 - Android backup and device transfer are disabled for all app data domains.
 - A new SSH host is rejected before authentication and its SHA-256 fingerprint
   is shown for explicit confirmation. A changed key is always blocked.
-- app-server uses stdio inside SSH. No app-server TCP listener is exposed.
+- app-server uses stdio inside SSH by default. An existing local daemon is
+  reached through its Unix-domain control socket; no app-server TCP listener is
+  exposed.
 - The remote thread starts with `workspace-write` sandboxing and `on-request`
   approval by default. Named permission profiles are loaded from the host.
   Explicit full access maps to the app-server `dangerFullAccess` policy.

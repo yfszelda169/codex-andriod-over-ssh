@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -50,6 +51,7 @@ import com.codex.remote.domain.RemoteModel
 import com.codex.remote.domain.RemotePlugin
 import com.codex.remote.domain.RemoteProject
 import com.codex.remote.domain.RemoteServiceTier
+import com.codex.remote.domain.RemoteServerInfo
 import com.codex.remote.domain.RemoteSkill
 import com.codex.remote.domain.RemoteThread
 import com.codex.remote.domain.RemoteThreadTokenUsage
@@ -505,6 +507,30 @@ val answer = 42
         composeRule.onNodeWithText("已断开").assertIsDisplayed()
         composeRule.onNodeWithText("重新连接").performClick()
         composeRule.runOnIdle { assertEquals(1, callbacks.reconnects) }
+    }
+
+    @Test
+    fun unsupportedContinuationShowsHostInstructions() {
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    remoteServer = RemoteServerInfo(
+                        userAgent = "codex-test",
+                        codexHome = "/tmp/.codex",
+                        platformFamily = "unix",
+                        platformOs = "macos",
+                        codexVersion = "0.164.0",
+                    ),
+                    remoteContinuationAvailable = false,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithContentDescription("了解断线后继续运行").performClick()
+        composeRule.onNodeWithText("让任务在断线后继续").assertIsDisplayed()
+        composeRule.onNodeWithText("请在我的 Codex 主机上启用常驻", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("复制给主机的话").assertIsDisplayed()
     }
 
     private fun scrollTo(tag: String) {

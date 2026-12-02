@@ -29,6 +29,9 @@ class SshConfigTest {
             codexVersionCommand(RemotePlatform.POSIX),
         )
         assertTrue(appServerCommand(RemotePlatform.POSIX).contains("-lc 'exec codex app-server"))
+        assertTrue(daemonSupportCommand().contains("app-server-control.sock"))
+        assertTrue(daemonSupportCommand().contains("nc -h"))
+        assertTrue(daemonAppServerCommand().contains("exec nc -U"))
     }
 
     @Test

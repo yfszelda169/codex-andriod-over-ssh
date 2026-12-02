@@ -489,6 +489,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     activeConnection = connection,
                     connectionStatus = ConnectionStatus.CONNECTING,
                     connectionMessage = "正在连接 ${connection.host}…",
+                    remoteContinuationAvailable = false,
                     dataSaverMode = persistedDataSaverMode,
                     showConnections = false,
                     showSettings = false,
@@ -620,6 +621,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     archivedThreads = emptyList(),
                     collaborationModes = collaborationModes,
                     permissionProfiles = permissionProfiles,
+                    continuesAfterDisconnect = transport.continuesAfterDisconnect,
                 )
             }.onSuccess { bootstrap ->
                 if (generation != connectionGeneration) return@onSuccess
@@ -635,6 +637,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             bootstrap.threads.size,
                             bootstrap.server.codexVersion,
                         ),
+                        remoteContinuationAvailable = bootstrap.continuesAfterDisconnect,
                         models = bootstrap.models,
                         selectedModel = selectedModel?.id,
                         selectedReasoningEffort = selectedModel?.preferredReasoningEffort(),
@@ -904,6 +907,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 activeConnection = if (clearActive) null else it.activeConnection,
                 connectionStatus = ConnectionStatus.DISCONNECTED,
                 connectionMessage = "",
+                remoteContinuationAvailable = false,
                 threads = if (clearActive) emptyList() else it.threads,
                 archivedThreads = if (clearActive) emptyList() else it.archivedThreads,
                 isArchivedThreadsLoading = false,
@@ -3478,6 +3482,7 @@ private data class ConnectionBootstrap(
     val archivedThreads: List<RemoteThread>,
     val collaborationModes: List<RemoteCollaborationMode>,
     val permissionProfiles: List<com.codex.remote.domain.RemotePermissionProfile>,
+    val continuesAfterDisconnect: Boolean,
 )
 
 private data class AccountModelsCache(

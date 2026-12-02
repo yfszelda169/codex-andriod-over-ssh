@@ -497,6 +497,7 @@ data class AppUiState(
     val activeConnection: SavedConnection? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMessage: String = "",
+    val remoteContinuationAvailable: Boolean = false,
     val startupFailure: Boolean = false,
     val startupAttempt: Int = 0,
     val threads: List<RemoteThread> = emptyList(),

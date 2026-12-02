@@ -27,6 +27,7 @@ Implementation details and the scope of Codex source reuse are documented in [`d
 - Timeline blocks for commands, reasoning, tool calls, and code review are collapsed by default
 - Project directory picker for the remote host
 - SSH keep-alive for unstable or changing networks
+- Automatic continuation across disconnects when the Codex host already runs the app-server daemon
 
 ## Remote host requirements
 
@@ -44,6 +45,12 @@ When you open a conversation, the app resumes its live app-server subscription a
 The model and reasoning pickers are also populated from the remote host. They load from `model/list`, so the available choices follow the Codex version and account on that SSH host instead of a hard-coded catalog in the Android app.
 
 The composer uses the same app-server capabilities as the desktop client, including Plan mode, service tiers, permission profiles, image input, mid-turn steering, Goals, context compaction, forks, code review, MCP status, remote skills, and installed plugins. Conversation pins are stored on the remote Codex thread, not just locally on Android.
+
+### Optional disconnect continuation
+
+When the Codex host already runs the official app-server daemon, the app connects to its local control socket over the same SSH connection. A task keeps running while the phone is locked, offline, or disconnected, and the result is available after reconnecting.
+
+Without the daemon, the app falls back to ordinary stdio mode and shows an info icon in the conversation header. The icon opens a copyable message that can be sent to Codex on the host to enable continuation. The app never installs or starts a remote service automatically; automatic detection currently supports macOS and Linux hosts.
 
 ## Install
 

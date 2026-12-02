@@ -33,6 +33,7 @@ to the top, with a legacy full-history fallback for older Codex hosts.
 - 时间线里的命令、思考过程、工具调用和代码审查等过程块默认收起
 - 支持在远端选择项目目录
 - 启用 SSH keep-alive，弱网或切换网络时连接更稳定
+- Codex 主机已有常驻 app-server daemon 时，自动启用断线续跑
 
 Final answers can reference files on the Codex host with normal Markdown image
 and link syntax. Remote images are fetched over the existing SSH/SFTP connection
@@ -64,6 +65,12 @@ Android 端不需要配置项目路径。项目和会话都来自远端 Codex �
 模型和推理强度选项也来自远端，通过 `model/list` 获取。因此可选模型会跟随远端 Codex 的版本和账号配置，而不是在 Android 端硬编码。
 
 输入区（Composer）调用的也是远端 app-server 的同一套能力，包括 Plan 模式、服务等级、权限配置、图片输入、运行中转向（steering）、目标（Goals）、上下文压缩、Fork 会话、代码审查、MCP 状态、远端技能和已安装插件。会话置顶状态保存在远端 Codex 的线程记录里，而不是只存在 Android 本地。
+
+### 断线续跑（可选）
+
+如果 Codex 主机已经运行官方的常驻 app-server daemon，应用会通过同一条 SSH 连接连接本机控制 socket。手机锁屏、断网或 SSH 断开时，任务仍由主机继续执行；重新连接后可以接着查看进度和最终结果。
+
+没有检测到常驻服务时，应用会自动回退到普通的 stdio 模式，并在会话顶部显示信息图标。点开图标可以复制一段发给 Codex 主机的说明，让主机上的 Codex 协助开启断线续跑。应用不会自动安装或启动远端常驻服务；目前自动识别 macOS 和 Linux 主机。
 
 ## 安装
 

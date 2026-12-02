@@ -88,6 +88,7 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -157,6 +158,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -167,6 +169,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -1314,7 +1317,14 @@ private fun ThreadHeaderOverflow(
 
 @Composable
 private fun ConnectionIndicator(state: AppUiState) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    var showContinuationHelp by remember { mutableStateOf(false) }
+    val canExplainContinuation = state.connectionStatus == ConnectionStatus.CONNECTED &&
+        state.remoteServer != null &&
+        !state.remoteContinuationAvailable
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val color = when (state.connectionStatus) {
             ConnectionStatus.CONNECTED -> Color(0xFF30D158)
             ConnectionStatus.ERROR -> MaterialTheme.colorScheme.error
@@ -1327,9 +1337,87 @@ private fun ConnectionIndicator(state: AppUiState) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            modifier = Modifier.weight(1f, fill = false),
         )
+        if (canExplainContinuation) {
+            Spacer(Modifier.width(2.dp))
+            IconButton(
+                onClick = { showContinuationHelp = true },
+                modifier = Modifier.size(24.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Info,
+                    contentDescription = "了解断线后继续运行",
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    if (showContinuationHelp) {
+        ContinuationHelpDialog(onDismiss = { showContinuationHelp = false })
     }
 }
+
+@Composable
+private fun ContinuationHelpDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("让任务在断线后继续") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "当前连接使用普通模式。手机锁屏、断网或 SSH 超时后，正在运行的任务会随连接中断。",
+                )
+                Text(
+                    "如果 Codex 主机启用了常驻后台服务，任务会在主机上继续运行；重新连接后仍能看到进度和最终结果。",
+                )
+                Text(
+                    "把下面这段话发给你的 Codex 主机：",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            CONTINUATION_HOST_PROMPT,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    "目前会自动识别 macOS 和 Linux 主机上的常驻服务；不会替你安装或启动任何服务。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(CONTINUATION_HOST_PROMPT))
+                    Toast.makeText(context, "已复制，可以发给主机上的 Codex", Toast.LENGTH_SHORT).show()
+                },
+            ) {
+                Text("复制给主机的话")
+            }
+        },
+    )
+}
+
+private const val CONTINUATION_HOST_PROMPT =
+    "请在我的 Codex 主机上启用常驻 app-server daemon，保留现有配置，不要升级 Codex。启用后，手机断线时任务仍能继续运行。"
 
 internal data class TimelinePresentationItem(
     val item: TimelineItem,
