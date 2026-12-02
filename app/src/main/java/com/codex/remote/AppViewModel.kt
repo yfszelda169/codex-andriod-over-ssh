@@ -64,6 +64,7 @@ import com.codex.remote.domain.dataSaverLoadAllThreads
 import com.codex.remote.domain.dataSaverHistoryTurns
 import com.codex.remote.domain.dataSaverThreadPageSize
 import com.codex.remote.domain.validationIssues
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -74,6 +75,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.EOFException
@@ -104,6 +107,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var lastCachedTimeline: List<TimelineItem>? = null
     private var lastCacheWriteAtMs = 0L
     private var handledInitialResume = false
+    private val connectMutex = Mutex()
+    private var connectJob: Job? = null
+    private var connectionGeneration = 0L
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -414,10 +420,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connect(connection: SavedConnection) {
-        viewModelScope.launch { connectInternal(connection, fromStartup = false) }
+        launchConnect(connection, fromStartup = false)
     }
 
-    private suspend fun connectInternal(connection: SavedConnection, fromStartup: Boolean) {
+    private fun launchConnect(
+        connection: SavedConnection,
+        fromStartup: Boolean,
+        afterConnect: (() -> Unit)? = null,
+    ) {
+        val generation = ++connectionGeneration
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
+            connectInternal(connection, fromStartup, generation)
+            if (generation == connectionGeneration &&
+                _state.value.connectionStatus == ConnectionStatus.CONNECTED
+            ) {
+                afterConnect?.invoke()
+            }
+        }
+    }
+
+    private suspend fun connectInternal(
+        connection: SavedConnection,
+        fromStartup: Boolean,
+        generation: Long,
+    ) {
+        connectMutex.withLock {
+            if (generation != connectionGeneration) return@withLock
+            connectInternalLocked(connection, fromStartup, generation)
+        }
+    }
+
+    private suspend fun connectInternalLocked(
+        connection: SavedConnection,
+        fromStartup: Boolean,
+        generation: Long,
+    ) {
         val previousState = _state.value
         val inheritedRestore = reconnectRestore?.takeIf { it.connectionId == connection.id }
         val selectionRestore = inheritedRestore ?: if (previousState.activeConnection?.id == connection.id) {
@@ -440,6 +478,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         reconnectRestore = selectionRestore
+        if (generation != connectionGeneration) return
         disconnectInternal(clearActive = false)
         ConnectionKeepAliveService.start(getApplication())
         val restoredThreads = listOfNotNull(selectionRestore?.thread)
@@ -514,6 +553,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     startupAttempt = if (fromStartup) it.startupAttempt + 1 else it.startupAttempt,
                 )
             }
+            if (generation != connectionGeneration) return
             val dataSaverActive = _state.value.isDataSaverActive
             val loadAllThreads = _state.value.dataSaverLoadAllThreads
             val dataSaverPageSize = _state.value.dataSaverThreadPageSize
@@ -524,7 +564,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     secrets = secrets,
                     keepAliveIntervalSeconds = _state.value.sshKeepAliveSeconds,
                 )
+                if (generation != connectionGeneration) {
+                    transport.close()
+                    return
+                }
                 val client = CodexRpcClient(transport)
+                if (generation != connectionGeneration) {
+                    client.close()
+                    return
+                }
                 rpc = client
                 observeEvents(client)
                 val server = withTimeout(20_000) { client.initialize() }
@@ -574,6 +622,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     permissionProfiles = permissionProfiles,
                 )
             }.onSuccess { bootstrap ->
+                if (generation != connectionGeneration) return@onSuccess
                 val projects = groupThreadsByProject(bootstrap.threads)
                 val selectedModel = bootstrap.models.firstOrNull { model -> model.isDefault }
                     ?: bootstrap.models.firstOrNull()
@@ -634,6 +683,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     openOnboardingRootPicker()
                 }
             }.onFailure { error ->
+                if (generation != connectionGeneration) return@onFailure
                 rpc?.close()
                 rpc = null
                 ConnectionKeepAliveService.stop(getApplication())
@@ -765,7 +815,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (_state.value.activeConnection?.id == connection.id) {
-                    connectInternal(connection, fromStartup = false)
+                    launchConnect(connection, fromStartup = false)
                 }
             }.onFailure { error ->
                 val unknownHostKey = generateSequence(error) { it.cause }
@@ -782,7 +832,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (unknownHostKey != null) {
-                    connectInternal(connection, fromStartup = false)
+                    launchConnect(connection, fromStartup = false)
                 }
             }
         }
@@ -832,6 +882,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect() {
+        connectionGeneration++
+        connectJob?.cancel()
+        connectJob = null
         viewModelScope.launch {
             disconnectInternal(clearActive = true)
             ConnectionKeepAliveService.stop(getApplication())
@@ -1031,18 +1084,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val historyItemsView = if (_state.value.isDataSaverActive) "summary" else "full"
             val session = runCatching {
-                if (_state.value.isDataSaverActive) {
-                    client.resumeThread(
-                        thread.id,
-                        thread.cwd,
-                        historyPageSize = _state.value.dataSaverHistoryTurns,
-                        itemsView = historyItemsView,
-                    )
-                } else {
-                    client.resumeThread(thread.id, thread.cwd, itemsView = historyItemsView)
+                retryThreadWriterLock(thread.id) {
+                    if (_state.value.isDataSaverActive) {
+                        client.resumeThread(
+                            thread.id,
+                            thread.cwd,
+                            historyPageSize = _state.value.dataSaverHistoryTurns,
+                            itemsView = historyItemsView,
+                        )
+                    } else {
+                        client.resumeThread(thread.id, thread.cwd, itemsView = historyItemsView)
+                    }
                 }
             }
                 .getOrElse { error ->
+                    if (error is CancellationException) return@launch
                     _state.update { state ->
                         if (state.selectedThreadId == thread.id) state.copy(isGoalLoading = false) else state
                     }
@@ -1126,6 +1182,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+        }
+    }
+
+    private suspend fun <T> retryThreadWriterLock(
+        threadId: String,
+        block: suspend () -> T,
+    ): T {
+        var attempt = 0
+        while (true) {
+            if (_state.value.selectedThreadId != threadId) {
+                throw CancellationException("thread selection changed")
+            }
+            try {
+                val result = block()
+                _state.update { state ->
+                    if (state.selectedThreadId == threadId &&
+                        state.notice?.startsWith(THREAD_LOCK_NOTICE_PREFIX) == true
+                    ) {
+                        state.copy(notice = null)
+                    } else {
+                        state
+                    }
+                }
+                return result
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                if (!error.isThreadWriterLockConflict() || attempt >= THREAD_LOCK_RETRY_DELAYS_MS.size) {
+                    throw error
+                }
+                val delayMs = THREAD_LOCK_RETRY_DELAYS_MS[attempt]
+                attempt += 1
+                _state.update { state ->
+                    if (state.selectedThreadId == threadId) {
+                        state.copy(
+                            notice = "$THREAD_LOCK_NOTICE_PREFIX（$attempt/${THREAD_LOCK_RETRY_DELAYS_MS.size}）",
+                        )
+                    } else {
+                        state
+                    }
+                }
+                delay(delayMs)
+            }
         }
     }
 
@@ -1251,13 +1349,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 connectionId = connection.id,
                 thread = snapshot.threads.firstOrNull { it.id == snapshot.selectedThreadId },
                 projectPath = snapshot.selectedProjectPath,
+                threadId = snapshot.selectedThreadId,
+                timeline = if (snapshot.timelineThreadId == snapshot.selectedThreadId) {
+                    snapshot.timeline
+                } else {
+                    emptyList()
+                },
+                timelineThreadId = snapshot.timelineThreadId,
             )
             restoreDraft("连接已断开，正在自动重连…")
-            viewModelScope.launch {
-                connectInternal(connection, fromStartup = false)
-                if (_state.value.connectionStatus == ConnectionStatus.CONNECTED) {
-                    _state.update { it.copy(notice = "已重连，请重新发送消息") }
-                }
+            launchConnect(connection, fromStartup = false) {
+                _state.update { it.copy(notice = "已重连，请重新发送消息") }
             }
             return
         }
@@ -3284,6 +3386,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        connectionGeneration++
+        connectJob?.cancel()
+        connectJob = null
         networkMonitor.close()
         rpc?.close()
         ConnectionKeepAliveService.stop(getApplication())
@@ -3301,6 +3406,8 @@ private const val LOCAL_CACHE_RETENTION_DAYS = 7L
 private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 private const val ACCOUNT_MODEL_CACHE_MS = 10L * 60L * 1000L
 private const val COMPOSER_CATALOG_CACHE_MS = 10L * 60L * 1000L
+private const val THREAD_LOCK_NOTICE_PREFIX = "会话正被另一个客户端占用，正在等待释放"
+private val THREAD_LOCK_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_000L, 8_000L, 10_000L)
 
 internal fun pruneCacheDirectory(root: File, cutoffMillis: Long) {
     if (!root.isDirectory) return
@@ -3448,6 +3555,12 @@ internal fun Throwable.isConnectionFailure(): Boolean =
                 "transport is closed",
             ).any { marker -> message.contains(marker, ignoreCase = true) }
     }
+
+internal fun Throwable.isThreadWriterLockConflict(): Boolean {
+    return generateSequence(this) { it.cause }
+        .mapNotNull { it.message }
+        .any(::isThreadLockConflictMessage)
+}
 
 private data class ComposerCatalog(
     val skills: List<com.codex.remote.domain.RemoteSkill>,

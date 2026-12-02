@@ -16,6 +16,10 @@ class ErrorMessagesTest {
             "连接已中断，请重新连接后再试。",
             localizedErrorMessage("java.io.IOException: broken pipe"),
         )
+        assertEquals(
+            "该会话正被另一个客户端占用，请关闭另一端的会话后再试。",
+            localizedErrorMessage("thread is already open by another client"),
+        )
     }
 
     @Test

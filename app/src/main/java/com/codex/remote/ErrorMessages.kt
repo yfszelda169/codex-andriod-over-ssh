@@ -1,6 +1,26 @@
 package com.codex.remote
 
 private val containsChinese = Regex("[\\u4e00-\\u9fff]")
+private val threadLockWordPattern = Regex("""\block(ed|s|ing)?\b""")
+
+internal fun isThreadLockConflictMessage(raw: String): Boolean {
+    val lower = raw.lowercase()
+    if (lower.isBlank()) return false
+    if (lower.contains("thread-writer-lock") ||
+        lower.contains("thread writer lock") ||
+        lower.contains("writer lock")
+    ) {
+        return true
+    }
+    val mentionsThread = lower.contains("thread") ||
+        lower.contains("session") ||
+        lower.contains("会话")
+    return mentionsThread && (
+        threadLockWordPattern.containsMatchIn(lower) ||
+            listOf("already open", "already active", "in use", "被占用", "已在其他", "另一个客户端")
+                .any(lower::contains)
+        )
+}
 
 internal fun localizedErrorMessage(raw: String?): String {
     val message = raw?.trim().orEmpty()
@@ -33,6 +53,8 @@ internal fun localizedErrorMessage(raw: String?): String {
             "缺少所需命令或文件，请检查 Codex 安装和项目路径。"
         listOf("rate limit", "too many requests", "quota", "429").any(lower::contains) ->
             "请求过于频繁或额度不足，请稍后重试。"
+        isThreadLockConflictMessage(message) ->
+            "该会话正被另一个客户端占用，请关闭另一端的会话后再试。"
         listOf("unsupported method", "method not found", "unknown method", "not implemented")
             .any(lower::contains) ->
             "当前 Codex 版本不支持该操作，请先更新。"
