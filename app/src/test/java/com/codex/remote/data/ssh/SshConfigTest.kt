@@ -30,8 +30,8 @@ class SshConfigTest {
         )
         assertTrue(appServerCommand(RemotePlatform.POSIX).contains("-lc 'exec codex app-server"))
         assertTrue(daemonSupportCommand().contains("app-server-control.sock"))
-        assertTrue(daemonSupportCommand().contains("nc -h"))
-        assertTrue(daemonAppServerCommand().contains("exec nc -U"))
+        assertTrue(daemonSupportCommand().contains("codex app-server proxy --help"))
+        assertTrue(daemonAppServerCommand().contains("exec codex app-server proxy"))
     }
 
     @Test

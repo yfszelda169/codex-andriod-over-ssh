@@ -48,7 +48,7 @@ The composer uses the same app-server capabilities as the desktop client, includ
 
 ### Optional disconnect continuation
 
-When the Codex host already runs the official app-server daemon, the app connects to its local control socket over the same SSH connection. A task keeps running while the phone is locked, offline, or disconnected, and the result is available after reconnecting.
+When the Codex host already runs the official app-server daemon, the app connects to its local control socket through Codex's built-in proxy, with no `nc` or other bridge. A task keeps running while the phone is locked, offline, or disconnected, and the result is available after reconnecting.
 
 Without the daemon, the app falls back to ordinary stdio mode and shows an info icon in the conversation header. The icon opens a copyable message that can be sent to Codex on the host to enable continuation. The app never installs or starts a remote service automatically; automatic detection currently supports macOS and Linux hosts.
 

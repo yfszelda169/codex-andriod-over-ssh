@@ -452,13 +452,12 @@ internal fun appServerCommand(platform: RemotePlatform): String = when (platform
 internal fun daemonSupportCommand(): String =
     "exec \"\${SHELL:-/bin/sh}\" -lc '" +
         "[ -S \"\$HOME/.codex/app-server-control/app-server-control.sock\" ] && " +
-        "command -v nc >/dev/null 2>&1 && " +
-        "nc -h 2>&1 | grep -q -- \"-U\" && " +
+        "codex app-server proxy --help >/dev/null 2>&1 && " +
         "printf \"__CODEX_DAEMON_READY__\"'"
 
 internal fun daemonAppServerCommand(): String =
     "exec \"\${SHELL:-/bin/sh}\" -lc '" +
-        "exec nc -U \"\$HOME/.codex/app-server-control/app-server-control.sock\"'"
+        "exec codex app-server proxy'"
 
 internal fun androidCompatibleSshConfig() = DefaultSecurityProviderConfig().apply {
     keyExchangeFactories = keyExchangeFactories.filterNot {
