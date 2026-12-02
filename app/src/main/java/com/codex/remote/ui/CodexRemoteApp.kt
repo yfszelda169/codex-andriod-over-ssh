@@ -30,10 +30,14 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
         splashMinimumElapsed = true
     }
     val checkingStartupConnection = state.isRestoringLastConnection
+    val hasCachedConversation = state.selectedThreadId != null && state.timeline.isNotEmpty()
 
     CodexRemoteTheme(themeMode = state.themeMode) {
         ProvideFontScale(state.fontSettings.interfaceScale) {
-            if (!state.initialStateLoaded || checkingStartupConnection || !splashMinimumElapsed) {
+            if (!state.initialStateLoaded ||
+                (checkingStartupConnection && !hasCachedConversation) ||
+                (!splashMinimumElapsed && !hasCachedConversation)
+            ) {
             StartupSplashScreen(
                 checkingConnection = checkingStartupConnection,
                 host = state.activeConnection?.host,
@@ -54,7 +58,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onTrustHostKey = viewModel::trustPendingHostKey,
                 onRejectHostKey = viewModel::rejectPendingHostKey,
             )
-        } else if (state.startupFailure) {
+        } else if (state.startupFailure && !hasCachedConversation) {
             StartupFailureScreen(
                 state = state,
                 onCheckConnectionSettings = viewModel::openStartupConnectionSettings,

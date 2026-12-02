@@ -927,6 +927,7 @@ private fun WorkspaceContent(
     var followLatest by remember(conversationKey) { mutableStateOf(true) }
     var hasPositionedConversation by remember(conversationKey) { mutableStateOf(false) }
     val currentThread = state.threads.firstOrNull { it.id == state.selectedThreadId }
+    val hasCachedTimeline = state.selectedThreadId != null && state.timeline.isNotEmpty()
     val remoteAssetUi = RemoteAssetUiContext(
         basePath = currentThread?.cwd ?: state.selectedProjectPath.orEmpty(),
         homePath = remoteHomePath(state.remoteServer?.codexHome),
@@ -1002,14 +1003,42 @@ private fun WorkspaceContent(
         },
     ) { padding ->
         when (state.connectionStatus) {
-            ConnectionStatus.CONNECTING -> ConnectionState(
+            ConnectionStatus.CONNECTING -> if (hasCachedTimeline) {
+                CachedConversationState(
+                    state = state,
+                    listState = conversationListState,
+                    followLatest = followLatest,
+                    onFollowLatestChange = { followLatest = it },
+                    hasPositionedConversation = hasPositionedConversation,
+                    onConversationPositioned = { hasPositionedConversation = true },
+                    onLoadOlderHistory = onLoadOlderHistory,
+                    message = state.connectionMessage.ifBlank { "正在重新连接…" },
+                    actionLabel = "重新连接",
+                    onAction = onReconnect,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                )
+            } else ConnectionState(
                 icon = null,
         title = "正在通过 SSH 连接",
                 detail = state.connectionMessage,
                 loading = true,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
-            ConnectionStatus.ERROR -> ConnectionState(
+            ConnectionStatus.ERROR -> if (hasCachedTimeline) {
+                CachedConversationState(
+                    state = state,
+                    listState = conversationListState,
+                    followLatest = followLatest,
+                    onFollowLatestChange = { followLatest = it },
+                    hasPositionedConversation = hasPositionedConversation,
+                    onConversationPositioned = { hasPositionedConversation = true },
+                    onLoadOlderHistory = onLoadOlderHistory,
+                    message = "连接失败，正在显示本地缓存",
+                    actionLabel = "重新连接",
+                    onAction = onReconnect,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                )
+            } else ConnectionState(
                 icon = Icons.Outlined.ErrorOutline,
         title = "连接失败",
                 detail = state.connectionMessage,
@@ -1104,7 +1133,21 @@ private fun WorkspaceContent(
                     }
                 }
             }
-            ConnectionStatus.DISCONNECTED -> ConnectionState(
+            ConnectionStatus.DISCONNECTED -> if (hasCachedTimeline) {
+                CachedConversationState(
+                    state = state,
+                    listState = conversationListState,
+                    followLatest = followLatest,
+                    onFollowLatestChange = { followLatest = it },
+                    hasPositionedConversation = hasPositionedConversation,
+                    onConversationPositioned = { hasPositionedConversation = true },
+                    onLoadOlderHistory = onLoadOlderHistory,
+                    message = "连接已断开，正在显示本地缓存",
+                    actionLabel = "重新连接",
+                    onAction = onReconnect,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                )
+            } else ConnectionState(
                 icon = Icons.Outlined.Computer,
         title = "已断开",
                 detail = state.activeConnection?.name.orEmpty(),
@@ -1170,6 +1213,60 @@ private fun WorkspaceContent(
                 onSubmitFeedback(classification, reason)
             },
         )
+    }
+}
+
+@Composable
+private fun CachedConversationState(
+    state: AppUiState,
+    listState: LazyListState,
+    followLatest: Boolean,
+    onFollowLatestChange: (Boolean) -> Unit,
+    hasPositionedConversation: Boolean,
+    onConversationPositioned: () -> Unit,
+    onLoadOlderHistory: () -> Unit,
+    message: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = message,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+        CompositionLocalProvider(
+            LocalConversationFontScale provides state.fontSettings.conversationScale,
+        ) {
+            ProvideFontScale(
+                state.fontSettings.conversationScale / state.fontSettings.interfaceScale,
+            ) {
+                Conversation(
+                    state = state,
+                    listState = listState,
+                    followLatest = followLatest,
+                    onFollowLatestChange = onFollowLatestChange,
+                    hasPositionedConversation = hasPositionedConversation,
+                    onConversationPositioned = onConversationPositioned,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    onLoadOlderHistory = onLoadOlderHistory,
+                )
+            }
+        }
     }
 }
 

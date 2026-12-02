@@ -8,12 +8,25 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.codex.remote.ui.CodexRemoteApp
 
 class MainActivity : ComponentActivity() {
+    private var appViewModel: AppViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val appViewModel: AppViewModel = viewModel()
-            CodexRemoteApp(appViewModel)
+            val vm: AppViewModel = viewModel()
+            this.appViewModel = vm
+            CodexRemoteApp(vm)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appViewModel?.onAppResumed()
+    }
+
+    override fun onStop() {
+        appViewModel?.onAppBackgrounded()
+        super.onStop()
     }
 }

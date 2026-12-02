@@ -446,6 +446,7 @@ class MockAppServer:
         self.finish_turn(turn_id, thread_id, prompt)
 
     def finish_turn(self, turn_id: str, thread_id: str, prompt: str) -> None:
+        slow = prompt.strip().lower().startswith("slow")
         reasoning = {
             "type": "reasoning",
             "id": f"reasoning-{self.turn_counter}",
@@ -488,12 +489,22 @@ class MockAppServer:
             "item/started",
             {"threadId": thread_id, "item": {"type": "agentMessage", "id": item_id, "text": ""}},
         )
-        for delta in (f"收到：{prompt}\n\n", RICH_MARKDOWN_REPLY):
-            time.sleep(0.15)
+        deltas = [f"收到：{prompt}\n\n"]
+        if slow:
+            deltas += [
+                f"慢速回复第 {index} 段，用于验证锁屏和断网时的会话恢复。\n\n"
+                for index in range(1, 13)
+            ]
+        else:
+            deltas.append(RICH_MARKDOWN_REPLY)
+        for delta in deltas:
+            time.sleep(1.2 if slow else 0.15)
             self.notification(
                 "item/agentMessage/delta",
                 {"threadId": thread_id, "itemId": item_id, "delta": delta},
             )
+        if slow:
+            reply = "".join(deltas)
         self.notification(
             "item/completed",
             {"threadId": thread_id, "item": {"type": "agentMessage", "id": item_id, "text": reply}},

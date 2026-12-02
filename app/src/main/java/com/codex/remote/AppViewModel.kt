@@ -13,6 +13,8 @@ import com.codex.remote.data.ssh.RemotePathAlreadyExistsException
 import com.codex.remote.data.ssh.SshAppServerTransportFactory
 import com.codex.remote.data.ssh.UnknownHostKeyException
 import com.codex.remote.data.store.ConnectionStore
+import com.codex.remote.data.store.CachedConversation
+import com.codex.remote.data.store.ConversationCacheStore
 import com.codex.remote.domain.RemoteConfigSnapshot
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -48,6 +50,7 @@ import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.groupThreadsByProject
+import com.codex.remote.domain.mergeConversationHistory
 import com.codex.remote.domain.mergeTimelineHistory
 import com.codex.remote.domain.composerToken
 import com.codex.remote.domain.containsComposerToken
@@ -82,6 +85,7 @@ import java.security.MessageDigest
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = ConnectionStore(application)
+    private val conversationCache = ConversationCacheStore(application)
     private val transportFactory = SshAppServerTransportFactory(application)
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -97,8 +101,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTurnUserItemId: String? = null
     private var refreshThreadsJob: Job? = null
     private var accountModelsCache: AccountModelsCache? = null
+    private var lastCachedTimeline: List<TimelineItem>? = null
+    private var lastCacheWriteAtMs = 0L
+    private var handledInitialResume = false
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { conversationCache.prune() }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.collect { state ->
+                val connectionId = state.activeConnection?.id ?: return@collect
+                val threadId = state.selectedThreadId ?: return@collect
+                if (state.timelineThreadId != threadId || state.timeline.isEmpty()) return@collect
+                if (state.timeline == lastCachedTimeline) return@collect
+                val now = SystemClock.elapsedRealtime()
+                if (state.isTurnRunning && now - lastCacheWriteAtMs < CACHE_WRITE_INTERVAL_MS) {
+                    return@collect
+                }
+                runCatching { saveConversationSnapshot(state, connectionId, threadId) }
+                    .onSuccess {
+                        lastCachedTimeline = state.timeline
+                        lastCacheWriteAtMs = now
+                    }
+            }
+        }
         viewModelScope.launch {
             store.projectRoot.collect { root ->
                 if (!root.isNullOrBlank()) {
@@ -391,8 +418,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun connectInternal(connection: SavedConnection, fromStartup: Boolean) {
-        if (reconnectRestore?.connectionId != connection.id) reconnectRestore = null
+        val previousState = _state.value
+        val inheritedRestore = reconnectRestore?.takeIf { it.connectionId == connection.id }
+        val selectionRestore = inheritedRestore ?: if (previousState.activeConnection?.id == connection.id) {
+            previousState.selectedThreadId?.let { threadId ->
+                ReconnectRestore(
+                    connectionId = connection.id,
+                    thread = previousState.threads.firstOrNull { it.id == threadId },
+                    projectPath = previousState.selectedProjectPath,
+                    threadId = threadId,
+                    timeline = if (previousState.timelineThreadId == threadId) {
+                        previousState.timeline
+                    } else {
+                        emptyList()
+                    },
+                    timelineThreadId = previousState.timelineThreadId
+                        ?.takeIf { it == threadId },
+                )
+            }
+        } else {
+            null
+        }
+        reconnectRestore = selectionRestore
         disconnectInternal(clearActive = false)
+        ConnectionKeepAliveService.start(getApplication())
+        val restoredThreads = listOfNotNull(selectionRestore?.thread)
             val persistedDataSaverMode = runCatching { store.dataSaverMode.first() }
                 .getOrDefault(_state.value.dataSaverMode)
             _state.update {
@@ -403,26 +453,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     dataSaverMode = persistedDataSaverMode,
                     showConnections = false,
                     showSettings = false,
-                    timeline = emptyList(),
+                    timeline = selectionRestore?.timeline.orEmpty(),
+                    timelineThreadId = selectionRestore?.timelineThreadId ?: selectionRestore?.threadId,
                     remoteAssets = emptyMap(),
                     olderHistoryCursor = null,
                     hasOlderHistory = false,
                     isOlderHistoryLoading = false,
                     olderHistoryError = null,
                     consumedHistoryCursors = emptySet(),
-                    threads = emptyList(),
+                    threads = restoredThreads,
                     archivedThreads = emptyList(),
                     isArchivedThreadsLoading = false,
                     archivedThreadsError = null,
-                    projects = emptyList(),
+                    projects = groupThreadsByProject(restoredThreads),
                     skills = emptyList(),
                     plugins = emptyList(),
                     isComposerCatalogLoading = false,
                     composerCatalogError = null,
                     composerCatalogCwd = null,
                     composerCatalogUpdatedAtMs = 0,
-                    selectedProjectPath = null,
-                    selectedThreadId = null,
+                    selectedProjectPath = selectionRestore?.projectPath,
+                    selectedThreadId = selectionRestore?.threadId,
                     threadGoal = null,
                     isGoalLoading = false,
                     goalError = null,
@@ -526,6 +577,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val projects = groupThreadsByProject(bootstrap.threads)
                 val selectedModel = bootstrap.models.firstOrNull { model -> model.isDefault }
                     ?: bootstrap.models.firstOrNull()
+                val restore = reconnectRestore?.takeIf { it.connectionId == connection.id }
                 _state.update {
                     it.copy(
                         connectionStatus = ConnectionStatus.CONNECTED,
@@ -554,7 +606,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         composerCatalogError = null,
                         composerCatalogCwd = null,
                         composerCatalogUpdatedAtMs = 0,
-                        selectedProjectPath = null,
+                        selectedProjectPath = restore?.projectPath,
+                        selectedThreadId = restore?.threadId,
+                        timelineThreadId = restore?.timelineThreadId ?: restore?.threadId,
                         isRestoringLastConnection = false,
                         startupFailure = false,
                         onboardingStep = if (it.showOnboarding) {
@@ -565,14 +619,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         onboardingError = null,
                     )
                 }
-                val restore = reconnectRestore?.takeIf { it.connectionId == connection.id }
                 reconnectRestore = null
                 if (restore != null) {
-                    restore.thread?.let { thread ->
-                        selectThread(
-                            bootstrap.threads.firstOrNull { it.id == thread.id } ?: thread,
-                        )
-                    } ?: restore.projectPath?.takeIf(String::isNotBlank)?.let { projectPath ->
+                    val targetThread = restore.thread
+                        ?: restore.threadId?.let { threadId ->
+                            bootstrap.threads.firstOrNull { it.id == threadId }
+                        }
+                    targetThread?.let(::selectThread)
+                        ?: restore.projectPath?.takeIf(String::isNotBlank)?.let { projectPath ->
                         _state.update { it.copy(selectedProjectPath = projectPath) }
                     }
                 }
@@ -582,6 +636,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { error ->
                 rpc?.close()
                 rpc = null
+                ConnectionKeepAliveService.stop(getApplication())
                 val unknownHostKey = generateSequence(error) { it.cause }
                     .filterIsInstance<UnknownHostKeyException>()
                     .firstOrNull()
@@ -645,6 +700,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             thread = snapshot.threads.firstOrNull { it.id == snapshot.selectedThreadId }
                 ?: previousRestore?.thread,
             projectPath = snapshot.selectedProjectPath ?: previousRestore?.projectPath,
+            threadId = snapshot.selectedThreadId ?: previousRestore?.threadId,
+            timeline = if (snapshot.timelineThreadId == snapshot.selectedThreadId) {
+                snapshot.timeline
+            } else {
+                previousRestore?.timeline.orEmpty()
+            },
+            timelineThreadId = snapshot.timelineThreadId ?: previousRestore?.timelineThreadId,
         )
         _state.update {
             it.copy(
@@ -659,8 +721,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun probeStartupConnection(connection: SavedConnection) {
         viewModelScope.launch {
+            val selection = runCatching { conversationCache.loadSelection() }.getOrNull()
+            val cached = selection
+                ?.takeIf { it.connectionId == connection.id }
+                ?.threadId
+                ?.let { threadId ->
+                    runCatching { conversationCache.load(connection.id, threadId) }.getOrNull()
+                }
             _state.update {
-                it.copy(
+                val restored = if (cached != null && it.selectedThreadId == null) {
+                    it.copy(
+                        threads = listOf(cached.thread),
+                        projects = groupThreadsByProject(listOf(cached.thread)),
+                        selectedThreadId = cached.threadId,
+                        timelineThreadId = cached.threadId,
+                        selectedProjectPath = cached.projectPath,
+                        timeline = cached.timeline,
+                        olderHistoryCursor = cached.olderHistoryCursor,
+                        hasOlderHistory = cached.hasOlderHistory,
+                    )
+                } else {
+                    it
+                }
+                restored.copy(
                     activeConnection = connection,
                     isRestoringLastConnection = true,
                     startupFailure = false,
@@ -749,7 +832,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect() {
-        viewModelScope.launch { disconnectInternal(clearActive = true) }
+        viewModelScope.launch {
+            disconnectInternal(clearActive = true)
+            ConnectionKeepAliveService.stop(getApplication())
+        }
     }
 
     private fun disconnectInternal(clearActive: Boolean) {
@@ -777,6 +863,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 composerCatalogUpdatedAtMs = 0,
                 selectedProjectPath = if (clearActive) null else it.selectedProjectPath,
                 selectedThreadId = null,
+                timelineThreadId = null,
                 threadGoal = null,
                 isGoalLoading = false,
                 goalError = null,
@@ -826,6 +913,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 state.copy(
                     selectedThreadId = null,
+                    timelineThreadId = null,
                     reviewThreadId = null,
                     threadGoal = null,
                     isGoalLoading = false,
@@ -841,32 +929,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        _state.value.activeConnection?.id?.let { connectionId ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    conversationCache.saveSelection(
+                        connectionId = connectionId,
+                        threadId = null,
+                        projectPath = _state.value.selectedProjectPath,
+                    )
+                }
+            }
+        }
     }
 
-    fun leaveProject() = _state.update { state ->
-        state.copy(
-            selectedProjectPath = null,
-            selectedThreadId = null,
-            threadGoal = null,
-            isGoalLoading = false,
-            goalError = null,
-            threadTokenUsage = null,
-            timeline = emptyList(),
-            olderHistoryCursor = null,
-            hasOlderHistory = false,
-            isOlderHistoryLoading = false,
-            olderHistoryError = null,
-            consumedHistoryCursors = emptySet(),
-            isProjectPickerOpen = false,
-            projectPickerPath = null,
-            projectPickerEntries = emptyList(),
-            projectPickerError = null,
-            isProjectPickerLoading = false,
-            isProjectFolderCreating = false,
-            projectFolderCreateError = null,
-            selectedCollaborationMode = state.defaultCollaborationMode(),
-            notice = "已切换为不在项目中，新会话将保存到默认位置",
-        )
+    fun leaveProject() {
+        _state.update { state ->
+            state.copy(
+                selectedProjectPath = null,
+                selectedThreadId = null,
+                timelineThreadId = null,
+                threadGoal = null,
+                isGoalLoading = false,
+                goalError = null,
+                threadTokenUsage = null,
+                timeline = emptyList(),
+                olderHistoryCursor = null,
+                hasOlderHistory = false,
+                isOlderHistoryLoading = false,
+                olderHistoryError = null,
+                consumedHistoryCursors = emptySet(),
+                isProjectPickerOpen = false,
+                projectPickerPath = null,
+                projectPickerEntries = emptyList(),
+                projectPickerError = null,
+                isProjectPickerLoading = false,
+                isProjectFolderCreating = false,
+                projectFolderCreateError = null,
+                selectedCollaborationMode = state.defaultCollaborationMode(),
+                notice = "已切换为不在项目中，新会话将保存到默认位置",
+            )
+        }
+        _state.value.activeConnection?.id?.let { connectionId ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    conversationCache.saveSelection(connectionId, threadId = null, projectPath = null)
+                }
+            }
+        }
     }
 
     fun selectThread(thread: RemoteThread) {
@@ -877,10 +986,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val client = rpc ?: return
         viewModelScope.launch {
+            val connectionId = _state.value.activeConnection?.id ?: return@launch
             val projectPath = _state.value.projects
                 .firstOrNull { project -> project.threads.any { it.id == thread.id } }
                 ?.path
                 ?: thread.cwd
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { conversationCache.load(connectionId, thread.id) }.getOrNull()
+            }
+            val seedTimeline = mergeConversationHistory(
+                cached?.timeline.orEmpty(),
+                if (_state.value.timelineThreadId == thread.id) _state.value.timeline else emptyList(),
+            )
             _state.update { state ->
                 val threads = if (state.threads.any { it.id == thread.id }) {
                     state.threads
@@ -899,7 +1016,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isGoalLoading = true,
                     goalError = null,
                     threadTokenUsage = null,
-                    timeline = emptyList(),
+                    timeline = seedTimeline,
+                    timelineThreadId = thread.id,
                     olderHistoryCursor = null,
                     hasOlderHistory = false,
                     isOlderHistoryLoading = false,
@@ -934,8 +1052,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { state ->
                 if (state.selectedThreadId != thread.id) return@update state
                 val model = state.models.firstOrNull { it.id == session.model }
+                val localTimeline = if (state.timelineThreadId == thread.id) {
+                    state.timeline
+                } else {
+                    seedTimeline
+                }
                 state.copy(
-                    timeline = mergeTimelineHistory(session.timeline, state.timeline),
+                    timeline = mergeConversationHistory(session.timeline, localTimeline),
+                    timelineThreadId = thread.id,
                     olderHistoryCursor = session.olderHistoryCursor,
                     hasOlderHistory = session.olderHistoryCursor != null,
                     isOlderHistoryLoading = false,
@@ -958,6 +1082,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     approvalsReviewer = session.approvalsReviewer ?: state.approvalsReviewer,
                 )
             }
+            runCatching {
+                conversationCache.saveSelection(
+                    connectionId = connectionId,
+                    threadId = thread.id,
+                    projectPath = projectPath,
+                )
+            }
+            lastCachedTimeline = null
+            runCatching { persistCurrentConversation() }
             runCatching { client.getThreadGoal(thread.id) }
                 .onSuccess { goal ->
                     _state.update { state ->
@@ -1205,6 +1338,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (!asGoal && steeringThreadId == null) {
                 activeTurnUserItemId = localItemId
                 activeTurnStartedAtMs = null
+                ConnectionKeepAliveService.setTurnActive(getApplication(), active = true)
             }
             _state.update {
                 it.copy(
@@ -1266,6 +1400,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             selectedThreadId = started.id,
+                            timelineThreadId = started.id,
                             selectedModel = started.model ?: it.selectedModel,
                             selectedReasoningEffort = selectedReasoningEffort
                                 ?: started.reasoningEffort
@@ -1354,12 +1489,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         timeline = it.timeline.filterNot { item -> item.id == localItemId },
+                        timelineThreadId = if (it.timeline.size <= 1) null else it.timelineThreadId,
                         isTurnRunning = if (asGoal) it.isTurnRunning else steeringThreadId != null,
                         activeTurnId = if (asGoal || steeringThreadId != null) it.activeTurnId else null,
                         isGoalLoading = if (asGoal) false else it.isGoalLoading,
                         goalError = if (asGoal) friendlyGoalError(error) else it.goalError,
                         failedComposerSubmission = failedSubmission,
                     )
+                }
+                if (!asGoal && steeringThreadId == null) {
+                    ConnectionKeepAliveService.setTurnActive(getApplication(), active = false)
                 }
                 if (error.isConnectionFailure()) {
                     markConnectionLost(error)
@@ -1546,6 +1685,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         projects = groupThreadsByProject(threads),
                         selectedProjectPath = forked.thread.cwd.ifBlank { state.selectedProjectPath.orEmpty() },
                         selectedThreadId = forked.thread.id,
+                        timelineThreadId = forked.thread.id,
                         threadGoal = null,
                         isGoalLoading = false,
                         goalError = null,
@@ -1573,6 +1713,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         notice = "已继续到新的远端任务",
                     )
+                }
+                _state.value.activeConnection?.id?.let { connectionId ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            conversationCache.saveSelection(
+                                connectionId = connectionId,
+                                threadId = forked.thread.id,
+                                projectPath = forked.thread.cwd.ifBlank {
+                                    _state.value.selectedProjectPath.orEmpty()
+                                },
+                            )
+                        }
+                    }
                 }
             }.onFailure(::showError)
         }
@@ -2118,6 +2271,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 projects = projects,
                 selectedProjectPath = path,
                 selectedThreadId = null,
+                timelineThreadId = null,
                 timeline = emptyList(),
                 threadGoal = null,
                 isGoalLoading = false,
@@ -2131,6 +2285,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 showConnections = false,
                 notice = "已选择项目目录：" + path.removePrefix(root).trimStart('/').ifBlank { root },
             )
+        }
+        _state.value.activeConnection?.id?.let { connectionId ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    conversationCache.saveSelection(connectionId, threadId = null, projectPath = path)
+                }
+            }
         }
     }
 
@@ -2537,6 +2698,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     is AppServerEvent.OutputDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)
                     is AppServerEvent.TurnRunning -> {
                         if (!_state.value.acceptsThreadEvent(event.threadId)) return@collect
+                        ConnectionKeepAliveService.setTurnActive(getApplication(), event.running)
                         if (event.running) {
                             if (activeTurnStartedAtMs == null) {
                                 activeTurnStartedAtMs = SystemClock.elapsedRealtime()
@@ -2581,6 +2743,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             activeTurnStartedAtMs = null
                             activeTurnUserItemId = null
                             refreshThreads()
+                            viewModelScope.launch(Dispatchers.IO) {
+                                runCatching { persistCurrentConversation() }
+                            }
                         }
                     }
                     is AppServerEvent.Approval -> _state.update { state ->
@@ -2679,6 +2844,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (event.fatal) {
                             client.close()
                             if (rpc === client) rpc = null
+                            ConnectionKeepAliveService.setTurnActive(getApplication(), active = false)
+                            ConnectionKeepAliveService.stop(getApplication())
                             _state.update { state ->
                                 state.copy(
                                     connectionStatus = ConnectionStatus.ERROR,
@@ -2694,6 +2861,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     isRestoringLastConnection = false,
                                     startupFailure = false,
                                 )
+                            }
+                            viewModelScope.launch(Dispatchers.IO) {
+                                runCatching { persistCurrentConversation() }
                             }
                         } else {
                             _state.update { state ->
@@ -2903,6 +3073,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             },
                             selectedProjectPath = selectedPath,
                             selectedThreadId = selectedThreadId,
+                            timelineThreadId = if (selectedThreadId == null) null else state.timelineThreadId,
                             threadGoal = if (selectedThreadId == null) null else state.threadGoal,
                             isGoalLoading = if (selectedThreadId == null) false else state.isGoalLoading,
                             goalError = if (selectedThreadId == null) null else state.goalError,
@@ -2990,6 +3161,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         eventJob = null
         rpc?.close()
         rpc = null
+        ConnectionKeepAliveService.setTurnActive(getApplication(), active = false)
+        ConnectionKeepAliveService.stop(getApplication())
         val message = friendlyError(error)
         _state.update { state ->
             state.copy(
@@ -3007,6 +3180,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 startupFailure = false,
             )
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { persistCurrentConversation() }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        val state = _state.value
+        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+            ConnectionKeepAliveService.start(getApplication())
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { persistCurrentConversation() }
+        }
+    }
+
+    fun onAppResumed() {
+        if (!handledInitialResume) {
+            handledInitialResume = true
+            return
+        }
+        val state = _state.value
+        if (state.connectionStatus != ConnectionStatus.ERROR ||
+            state.activeConnection == null ||
+            state.isRestoringLastConnection ||
+            state.showConnections ||
+            state.showSettings ||
+            state.showOnboarding
+        ) {
+            return
+        }
+        reconnectActiveConnection()
+    }
+
+    private suspend fun persistCurrentConversation() {
+        val state = _state.value
+        val connectionId = state.activeConnection?.id ?: return
+        val threadId = state.selectedThreadId ?: return
+        if (state.timelineThreadId != threadId || state.timeline.isEmpty()) return
+        saveConversationSnapshot(state, connectionId, threadId)
+        lastCachedTimeline = state.timeline
+        lastCacheWriteAtMs = SystemClock.elapsedRealtime()
+    }
+
+    private suspend fun saveConversationSnapshot(
+        state: AppUiState,
+        connectionId: String,
+        threadId: String,
+    ) {
+        val thread = state.threads.firstOrNull { it.id == threadId }
+            ?: RemoteThread(
+                id = threadId,
+                title = "",
+                cwd = state.selectedProjectPath.orEmpty(),
+                updatedAt = 0,
+                status = "idle",
+            )
+        conversationCache.save(
+            CachedConversation(
+                connectionId = connectionId,
+                threadId = threadId,
+                thread = thread,
+                projectPath = state.selectedProjectPath?.takeIf(String::isNotBlank) ?: thread.cwd,
+                timeline = state.timeline,
+                olderHistoryCursor = state.olderHistoryCursor,
+                hasOlderHistory = state.hasOlderHistory,
+                savedAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private fun showError(error: Throwable) {
@@ -3045,10 +3286,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         networkMonitor.close()
         rpc?.close()
+        ConnectionKeepAliveService.stop(getApplication())
         super.onCleared()
     }
 }
 
+private const val CACHE_WRITE_INTERVAL_MS = 900L
 private const val MAX_REMOTE_IMAGE_BYTES = 30L * 1024 * 1024
 private const val MAX_REMOTE_FILE_BYTES = 200L * 1024 * 1024
 private const val REMOTE_ASSET_TIMEOUT_MS = 120_000L
@@ -3151,6 +3394,9 @@ private data class ReconnectRestore(
     val connectionId: String,
     val thread: RemoteThread?,
     val projectPath: String?,
+    val threadId: String? = thread?.id,
+    val timeline: List<TimelineItem> = emptyList(),
+    val timelineThreadId: String? = thread?.id,
 )
 
 internal fun AppUiState.acceptsThreadEvent(threadId: String?): Boolean =

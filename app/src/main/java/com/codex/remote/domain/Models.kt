@@ -69,6 +69,7 @@ data class ConnectionSecrets(
     val passphrase: String = "",
 )
 
+@Serializable
 data class RemoteThread(
     val id: String,
     val title: String,
@@ -389,6 +390,7 @@ data class ThreadGoal(
     val updatedAt: Long,
 )
 
+@Serializable
 enum class TimelineKind {
     USER,
     AGENT,
@@ -402,6 +404,7 @@ enum class TimelineKind {
     ERROR,
 }
 
+@Serializable
 data class TimelineItem(
     val id: String,
     val kind: TimelineKind,
@@ -414,6 +417,7 @@ data class TimelineItem(
     val durationMs: Long? = null,
 )
 
+@Serializable
 data class FileChangeSummary(
     val path: String,
     val kind: String,
@@ -522,6 +526,7 @@ data class AppUiState(
     val threadGoal: ThreadGoal? = null,
     val isGoalLoading: Boolean = false,
     val goalError: String? = null,
+    val timelineThreadId: String? = null,
     val timeline: List<TimelineItem> = emptyList(),
     val remoteAssets: Map<String, RemoteAssetState> = emptyMap(),
     val olderHistoryCursor: String? = null,
@@ -676,6 +681,22 @@ internal fun mergeTimelineHistory(
             if (seen.add(item.id)) add(item)
         }
     }
+}
+
+internal fun mergeConversationHistory(
+    remote: List<TimelineItem>,
+    local: List<TimelineItem>,
+): List<TimelineItem> {
+    if (remote.isEmpty()) return local
+    if (local.isEmpty()) return remote
+    val remoteIds = remote.mapTo(HashSet()) { it.id }
+    val lastOverlapIndex = local.indexOfLast { it.id in remoteIds }
+    val localSuffix = if (lastOverlapIndex >= 0) {
+        local.drop(lastOverlapIndex + 1)
+    } else {
+        local
+    }
+    return remote + localSuffix.filterNot { it.id in remoteIds }
 }
 
 data class RemoteConfigSnapshot(
