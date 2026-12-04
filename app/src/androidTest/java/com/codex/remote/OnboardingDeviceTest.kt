@@ -1,14 +1,19 @@
 package com.codex.remote
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.AuthType
 import com.codex.remote.domain.ConnectionDraft
@@ -24,11 +29,60 @@ import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class OnboardingDeviceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun captureReadmeOnboardingScreens() {
+        val state = mutableStateOf(
+            AppUiState(
+                showOnboarding = true,
+                initialStateLoaded = true,
+                onboardingStep = OnboardingStep.WELCOME,
+                onboardingDraft = ConnectionDraft(
+                    name = "工作室 Mac",
+                    host = "192.168.1.20",
+                    port = "22",
+                    username = "developer",
+                    authType = AuthType.PASSWORD,
+                    password = "not-a-real-password",
+                ),
+            ),
+        )
+        composeRule.setContent {
+            CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
+                OnboardingScreen(
+                    state = state.value,
+                    onDraftChange = { state.value = state.value.copy(onboardingDraft = it) },
+                    onStepChange = { state.value = state.value.copy(onboardingStep = it) },
+                    onSubmitConnection = {},
+                    onRetryConnection = {},
+                    onEditConnection = {},
+                    onComplete = {},
+                    onSetDataSaverMode = {},
+                    onSaveCustomDataSaver = {},
+                    onNavigateRoot = {},
+                    onChooseRoot = {},
+                    onTrustHostKey = {},
+                    onRejectHostKey = {},
+                )
+            }
+        }
+
+        captureScreenshot("01-onboarding-welcome.png")
+        composeRule.runOnIdle {
+            state.value = state.value.copy(onboardingStep = OnboardingStep.CONNECTION)
+        }
+        captureScreenshot("02-onboarding-connection.png")
+        composeRule.runOnIdle {
+            state.value = state.value.copy(onboardingStep = OnboardingStep.PREFERENCES)
+        }
+        captureScreenshot("03-onboarding-preferences.png")
+    }
 
     @Test
     fun firstRunWizardReachesReviewAndSavesCustomTrafficRules() {
@@ -169,5 +223,25 @@ class OnboardingDeviceTest {
         composeRule.onNodeWithText("一切就绪").assertIsDisplayed()
         composeRule.onNodeWithTag("onboarding-enter").performClick()
         composeRule.runOnIdle { assertEquals(1, completed) }
+    }
+
+    private fun captureScreenshot(name: String) {
+        composeRule.waitForIdle()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.getExternalFilesDir(null), "readme-screenshots").apply {
+            mkdirs()
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        Thread.sleep(400)
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()
+            ?: composeRule.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            File(directory, name).outputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 }

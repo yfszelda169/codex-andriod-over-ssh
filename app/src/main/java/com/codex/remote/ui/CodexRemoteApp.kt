@@ -71,6 +71,10 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onReload = viewModel::loadRemoteSettings,
                 onSave = viewModel::saveRemoteSettings,
                 onReloadMcp = viewModel::reloadMcpServers,
+                onSaveMcpConfigs = { configs, onSuccess ->
+                    viewModel.saveMcpServerConfigs(configs, onSuccess)
+                },
+                onClearMcpConfigError = viewModel::clearMcpConfigError,
                 onDismissNotice = viewModel::clearNotice,
             )
         } else if (showConnections) {
@@ -99,6 +103,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDataSaverMode = viewModel::setDataSaverMode,
                 onSetSshKeepAliveSeconds = viewModel::setSshKeepAliveSeconds,
+                onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
                 onSaveCustomDataSaverSettings = viewModel::saveCustomDataSaverSettings,
                 onSetPermissionMode = viewModel::setPermissionMode,
             )
@@ -124,8 +129,21 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onStartReview = viewModel::startReview,
             onRunInit = viewModel::runInit,
             onLoadMcpStatus = viewModel::loadMcpStatus,
+            onStartTerminal = viewModel::startTerminal,
+            onStopTerminal = viewModel::stopTerminal,
+            onClearTerminal = viewModel::clearTerminalOutput,
+            onSendTerminalInput = viewModel::sendTerminalInput,
+            onResizeTerminal = viewModel::resizeTerminal,
             onReloadMcpServers = viewModel::reloadMcpServers,
             onStartMcpLogin = viewModel::startMcpLogin,
+            onReadMcpResource = viewModel::readMcpResource,
+            onCallMcpTool = viewModel::callMcpTool,
+            onClearMcpResult = viewModel::clearMcpResult,
+            onReloadSkills = viewModel::reloadSkills,
+            onLoadPluginCatalog = { viewModel.loadPluginCatalog() },
+            onSetSkillEnabled = viewModel::setSkillEnabled,
+            onInstallPlugin = viewModel::installPlugin,
+            onUninstallPlugin = viewModel::uninstallPlugin,
             onMcpAuthorizationHandled = viewModel::clearMcpAuthorizationUrl,
             onSubmitFeedback = viewModel::submitFeedback,
             onSetGoal = viewModel::setThreadGoal,
@@ -157,6 +175,16 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onDismissNotice = viewModel::clearNotice,
             onFetchRemoteAsset = viewModel::requestRemoteAsset,
             onLoadComposerCatalog = viewModel::loadComposerCatalogIfNeeded,
+            onSearchRemoteFiles = viewModel::searchRemoteFiles,
+            onOpenChanges = viewModel::loadChanges,
+            onClearChanges = viewModel::clearChanges,
+            onStageChangedFile = viewModel::stageChangedFile,
+            onUnstageChangedFile = viewModel::unstageChangedFile,
+            onStageAllChanges = viewModel::stageAllChanges,
+            onRevertChangedFile = viewModel::revertChangedFile,
+            onCommitChanges = viewModel::commitChanges,
+            onInboundShareConsumed = viewModel::consumeInboundShare,
+            onDiscardPendingSubmission = viewModel::discardPendingComposerSubmission,
         )
             }
         }

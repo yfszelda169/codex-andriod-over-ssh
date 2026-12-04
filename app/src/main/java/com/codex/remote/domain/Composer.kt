@@ -1,6 +1,6 @@
 package com.codex.remote.domain
 
-enum class ComposerTriggerKind { SLASH_COMMAND, MENTION }
+enum class ComposerTriggerKind { SLASH_COMMAND, MENTION, FILE_MENTION }
 
 data class ComposerTrigger(
     val kind: ComposerTriggerKind,
@@ -29,13 +29,15 @@ internal fun findComposerTrigger(text: String, cursor: Int): ComposerTrigger? {
     }
 
     val mentionStart = beforeCursor.lastIndexOf('$')
-    if (mentionStart < 0) return null
-    if (mentionStart > 0 && !text[mentionStart - 1].isWhitespace()) return null
-    val query = beforeCursor.substring(mentionStart + 1)
+    val fileStart = beforeCursor.lastIndexOf('@')
+    val start = maxOf(mentionStart, fileStart)
+    if (start < 0) return null
+    if (start > 0 && !text[start - 1].isWhitespace()) return null
+    val query = beforeCursor.substring(start + 1)
     if (query.any(Char::isWhitespace)) return null
     return ComposerTrigger(
-        kind = ComposerTriggerKind.MENTION,
-        start = mentionStart,
+        kind = if (start == fileStart) ComposerTriggerKind.FILE_MENTION else ComposerTriggerKind.MENTION,
+        start = start,
         end = safeCursor,
         query = query,
     )
@@ -65,3 +67,8 @@ internal fun String.containsComposerToken(token: String): Boolean {
 internal fun RemotePlugin.composerToken(): String = "\$$name"
 
 internal fun RemoteSkill.composerToken(): String = "\$$name"
+
+internal fun composerFileToken(path: String): String {
+    val normalized = path.replace('\\', '/')
+    return if (' ' in normalized) "@\"$normalized\"" else "@$normalized"
+}

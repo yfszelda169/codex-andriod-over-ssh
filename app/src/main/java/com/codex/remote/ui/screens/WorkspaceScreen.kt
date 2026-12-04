@@ -12,8 +12,11 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.TypedValue
 import android.webkit.MimeTypeMap
+import android.media.MediaPlayer
+import android.widget.MediaController
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -46,10 +49,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -125,6 +130,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SmallFloatingActionButton
@@ -135,11 +141,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -161,6 +169,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -192,7 +201,9 @@ import com.codex.remote.domain.RemoteAssetState
 import com.codex.remote.domain.RemoteFileReference
 import com.codex.remote.domain.RemoteImageReference
 import com.codex.remote.domain.RemotePlatform
+import com.codex.remote.domain.RemotePlugin
 import com.codex.remote.domain.RemoteProject
+import com.codex.remote.domain.RemoteSkill
 import com.codex.remote.domain.RemoteDeviceLogin
 import com.codex.remote.domain.RemoteThreadTokenUsage
 import com.codex.remote.domain.RemoteThread
@@ -203,6 +214,7 @@ import com.codex.remote.domain.TimelineKind
 import com.codex.remote.domain.ThreadGoal
 import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.composerToken
+import com.codex.remote.domain.composerFileToken
 import com.codex.remote.domain.findComposerTrigger
 import com.codex.remote.domain.isDataSaverActive
 import com.codex.remote.domain.shouldAutoFetchRemoteImages
@@ -211,6 +223,9 @@ import com.codex.remote.domain.remoteHomePath
 import com.codex.remote.domain.remoteImageReferences
 import com.codex.remote.domain.replaceComposerTrigger
 import com.codex.remote.domain.rewriteRemoteImageSources
+import com.codex.remote.ui.layout.hasPermanentSidebar
+import com.codex.remote.ui.layout.responsiveLayoutMode
+import com.codex.remote.ui.layout.sidebarWidth
 import com.codex.remote.ui.theme.LocalConversationFontScale
 import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
@@ -224,6 +239,7 @@ import io.noties.markwon.image.glide.GlideImagesPlugin
 import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
@@ -270,8 +286,21 @@ fun WorkspaceScreen(
     onStartReview: (ReviewTargetKind, String) -> Unit,
     onRunInit: () -> Unit,
     onLoadMcpStatus: () -> Unit,
+    onStartTerminal: () -> Unit = {},
+    onStopTerminal: () -> Unit = {},
+    onClearTerminal: () -> Unit = {},
+    onSendTerminalInput: (String) -> Unit = {},
+    onResizeTerminal: (Int, Int) -> Unit = { _, _ -> },
     onReloadMcpServers: () -> Unit,
     onStartMcpLogin: (String) -> Unit,
+    onReadMcpResource: (String, String) -> Unit = { _, _ -> },
+    onCallMcpTool: (String, String, String) -> Unit = { _, _, _ -> },
+    onClearMcpResult: () -> Unit = {},
+    onReloadSkills: () -> Unit = {},
+    onLoadPluginCatalog: () -> Unit = {},
+    onSetSkillEnabled: (RemoteSkill, Boolean) -> Unit = { _, _ -> },
+    onInstallPlugin: (RemotePlugin) -> Unit = {},
+    onUninstallPlugin: (RemotePlugin) -> Unit = {},
     onMcpAuthorizationHandled: () -> Unit,
     onSubmitFeedback: (String, String) -> Unit,
     onSetGoal: (String) -> Unit,
@@ -303,14 +332,34 @@ fun WorkspaceScreen(
     onDismissNotice: () -> Unit,
     onFetchRemoteAsset: (String, Boolean) -> Unit,
     onLoadComposerCatalog: () -> Unit = {},
+    onSearchRemoteFiles: (String) -> Unit = {},
+    onOpenChanges: () -> Unit = {},
+    onClearChanges: () -> Unit = {},
+    onStageChangedFile: (String) -> Unit = {},
+    onUnstageChangedFile: (String) -> Unit = {},
+    onStageAllChanges: () -> Unit = {},
+    onRevertChangedFile: (String, Boolean) -> Unit = { _, _ -> },
+    onCommitChanges: (String) -> Unit = {},
+    onInboundShareConsumed: (String) -> Unit = {},
+    onDiscardPendingSubmission: () -> Unit = {},
 ) {
     val drawerState = androidx.compose.material3.rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
-    var renameTarget by remember { mutableStateOf<RemoteThread?>(null) }
-    var archiveTarget by remember { mutableStateOf<RemoteThread?>(null) }
-    var showArchivedTasks by remember { mutableStateOf(false) }
-    var deleteArchivedTarget by remember { mutableStateOf<RemoteThread?>(null) }
+    var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var archiveTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showArchivedTasks by rememberSaveable { mutableStateOf(false) }
+    var deleteArchivedTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val renameTarget = renameTargetId?.let { id ->
+        state.threads.firstOrNull { it.id == id }
+    }
+    val archiveTarget = archiveTargetId?.let { id ->
+        state.threads.firstOrNull { it.id == id }
+            ?: state.archivedThreads.firstOrNull { it.id == id }
+    }
+    val deleteArchivedTarget = deleteArchivedTargetId?.let { id ->
+        state.archivedThreads.firstOrNull { it.id == id }
+    }
     LaunchedEffect(state.mcpAuthorizationUrl) {
         val authorizationUrl = state.mcpAuthorizationUrl ?: return@LaunchedEffect
         try {
@@ -321,25 +370,33 @@ fun WorkspaceScreen(
     }
 
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val hideComposerIme = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+    LaunchedEffect(drawerState.targetValue) {
+        if (drawerState.targetValue == DrawerValue.Open) hideComposerIme()
+    }
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(Unit) {
             detectTapGestures(onTap = { focusManager.clearFocus() })
         },
     ) {
-        val wide = maxWidth >= 840.dp
-        if (wide) {
+        val layoutMode = responsiveLayoutMode(maxWidth)
+        if (layoutMode.hasPermanentSidebar) {
             Row(Modifier.fillMaxSize()) {
                 ProvideFontScale(
                     state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
                 ) {
                     WorkspaceSidebar(
                         state = state,
-                        modifier = Modifier.width(286.dp).fillMaxHeight(),
+                        modifier = Modifier.width(layoutMode.sidebarWidth).fillMaxHeight(),
                         onNewThread = onNewThread,
                         onOpenProjectPicker = onOpenProjectPicker,
                         onSelectThread = onSelectThread,
-                        onRenameThread = { renameTarget = it },
-                        onArchiveThread = { archiveTarget = it },
+                        onRenameThread = { renameTargetId = it.id },
+                        onArchiveThread = { archiveTargetId = it.id },
                         onSetThreadPinned = onSetThreadPinned,
                         onOpenArchivedTasks = {
                             showArchivedTasks = true
@@ -355,6 +412,16 @@ fun WorkspaceScreen(
                     onMenu = {},
                     onSend = onSend,
                     onLoadComposerCatalog = onLoadComposerCatalog,
+                    onSearchRemoteFiles = onSearchRemoteFiles,
+                    onOpenChanges = onOpenChanges,
+                    onClearChanges = onClearChanges,
+                    onStageChangedFile = onStageChangedFile,
+                    onUnstageChangedFile = onUnstageChangedFile,
+                    onStageAllChanges = onStageAllChanges,
+                    onRevertChangedFile = onRevertChangedFile,
+                    onCommitChanges = onCommitChanges,
+                    onInboundShareConsumed = onInboundShareConsumed,
+                    onDiscardPendingSubmission = onDiscardPendingSubmission,
                     onComposerSubmissionRestored = onComposerSubmissionRestored,
                     onReconnect = onReconnect,
                     onStop = onStop,
@@ -364,16 +431,29 @@ fun WorkspaceScreen(
                     onStartReview = onStartReview,
                     onRunInit = onRunInit,
                     onLoadMcpStatus = onLoadMcpStatus,
+                    onStartTerminal = onStartTerminal,
+                    onStopTerminal = onStopTerminal,
+                    onClearTerminal = onClearTerminal,
+                    onSendTerminalInput = onSendTerminalInput,
+                    onResizeTerminal = onResizeTerminal,
                     onReloadMcpServers = onReloadMcpServers,
                     onStartMcpLogin = onStartMcpLogin,
+                    onReadMcpResource = onReadMcpResource,
+                    onCallMcpTool = onCallMcpTool,
+                    onClearMcpResult = onClearMcpResult,
+                    onReloadSkills = onReloadSkills,
+                    onLoadPluginCatalog = onLoadPluginCatalog,
+                    onSetSkillEnabled = onSetSkillEnabled,
+                    onInstallPlugin = onInstallPlugin,
+                    onUninstallPlugin = onUninstallPlugin,
                     onSubmitFeedback = onSubmitFeedback,
                     onSetGoal = onSetGoal,
                     onSetGoalStatus = onSetGoalStatus,
                     onClearGoal = onClearGoal,
                     onShowStatus = onShowStatus,
                     onNewThread = onNewThread,
-                    onRenameCurrentThread = { state.selectedThreadId?.let { id -> state.threads.firstOrNull { it.id == id } }?.let { renameTarget = it } },
-                    onArchiveCurrentThread = { state.selectedThreadId?.let { id -> state.threads.firstOrNull { it.id == id } }?.let { archiveTarget = it } },
+                    onRenameCurrentThread = { state.selectedThreadId?.let { renameTargetId = it } },
+                    onArchiveCurrentThread = { state.selectedThreadId?.let { archiveTargetId = it } },
                     onSetModel = onSetModel,
                     onSetReasoningEffort = onSetReasoningEffort,
                     onSetServiceTier = onSetServiceTier,
@@ -396,7 +476,7 @@ fun WorkspaceScreen(
                 drawerState = drawerState,
                 drawerContent = {
                     ModalDrawerSheet(
-                        modifier = Modifier.width(304.dp),
+                        modifier = Modifier.width(304.dp).statusBarsPadding(),
                         drawerContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
                         ProvideFontScale(
@@ -405,6 +485,7 @@ fun WorkspaceScreen(
                             WorkspaceSidebar(
                                 state = state,
                                 modifier = Modifier.fillMaxSize(),
+                                applyStatusBarInset = false,
                                 onNewThread = {
                                     onNewThread()
                                     scope.launch { drawerState.close() }
@@ -417,8 +498,8 @@ fun WorkspaceScreen(
                                     onSelectThread(it)
                                     scope.launch { drawerState.close() }
                                 },
-                                onRenameThread = { renameTarget = it },
-                                onArchiveThread = { archiveTarget = it },
+                                onRenameThread = { renameTargetId = it.id },
+                                onArchiveThread = { archiveTargetId = it.id },
                                 onSetThreadPinned = onSetThreadPinned,
                                 onOpenArchivedTasks = {
                                     showArchivedTasks = true
@@ -437,9 +518,22 @@ fun WorkspaceScreen(
                 WorkspaceContent(
                     state = state,
                     showMenu = true,
-                    onMenu = { scope.launch { drawerState.open() } },
+                    onMenu = {
+                        hideComposerIme()
+                        scope.launch { drawerState.open() }
+                    },
                     onSend = onSend,
                     onLoadComposerCatalog = onLoadComposerCatalog,
+                    onSearchRemoteFiles = onSearchRemoteFiles,
+                    onOpenChanges = onOpenChanges,
+                    onClearChanges = onClearChanges,
+                    onStageChangedFile = onStageChangedFile,
+                    onUnstageChangedFile = onUnstageChangedFile,
+                    onStageAllChanges = onStageAllChanges,
+                    onRevertChangedFile = onRevertChangedFile,
+                    onCommitChanges = onCommitChanges,
+                    onInboundShareConsumed = onInboundShareConsumed,
+                    onDiscardPendingSubmission = onDiscardPendingSubmission,
                     onComposerSubmissionRestored = onComposerSubmissionRestored,
                     onReconnect = onReconnect,
                     onStop = onStop,
@@ -449,16 +543,29 @@ fun WorkspaceScreen(
                     onStartReview = onStartReview,
                     onRunInit = onRunInit,
                     onLoadMcpStatus = onLoadMcpStatus,
+                    onStartTerminal = onStartTerminal,
+                    onStopTerminal = onStopTerminal,
+                    onClearTerminal = onClearTerminal,
+                    onSendTerminalInput = onSendTerminalInput,
+                    onResizeTerminal = onResizeTerminal,
                     onReloadMcpServers = onReloadMcpServers,
                     onStartMcpLogin = onStartMcpLogin,
+                    onReadMcpResource = onReadMcpResource,
+                    onCallMcpTool = onCallMcpTool,
+                    onClearMcpResult = onClearMcpResult,
+                    onReloadSkills = onReloadSkills,
+                    onLoadPluginCatalog = onLoadPluginCatalog,
+                    onSetSkillEnabled = onSetSkillEnabled,
+                    onInstallPlugin = onInstallPlugin,
+                    onUninstallPlugin = onUninstallPlugin,
                     onSubmitFeedback = onSubmitFeedback,
                     onSetGoal = onSetGoal,
                     onSetGoalStatus = onSetGoalStatus,
                     onClearGoal = onClearGoal,
                     onShowStatus = onShowStatus,
                     onNewThread = onNewThread,
-                    onRenameCurrentThread = { state.selectedThreadId?.let { id -> state.threads.firstOrNull { it.id == id } }?.let { renameTarget = it } },
-                    onArchiveCurrentThread = { state.selectedThreadId?.let { id -> state.threads.firstOrNull { it.id == id } }?.let { archiveTarget = it } },
+                    onRenameCurrentThread = { state.selectedThreadId?.let { renameTargetId = it } },
+                    onArchiveCurrentThread = { state.selectedThreadId?.let { archiveTargetId = it } },
                     onSetModel = onSetModel,
                     onSetReasoningEffort = onSetReasoningEffort,
                     onSetServiceTier = onSetServiceTier,
@@ -474,6 +581,13 @@ fun WorkspaceScreen(
                     onDismissNotice = onDismissNotice,
                     onFetchRemoteAsset = onFetchRemoteAsset,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (!layoutMode.hasPermanentSidebar) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars)
+                        .background(MaterialTheme.colorScheme.background),
                 )
             }
         }
@@ -514,20 +628,20 @@ fun WorkspaceScreen(
     renameTarget?.let { thread ->
         RenameThreadDialog(
             thread = thread,
-            onDismiss = { renameTarget = null },
+            onDismiss = { renameTargetId = null },
             onRename = { name ->
                 onRenameThread(thread, name)
-                renameTarget = null
+                renameTargetId = null
             },
         )
     }
     archiveTarget?.let { thread ->
         ArchiveThreadDialog(
             thread = thread,
-            onDismiss = { archiveTarget = null },
+            onDismiss = { archiveTargetId = null },
             onArchive = {
                 onArchiveThread(thread)
-                archiveTarget = null
+                archiveTargetId = null
             },
         )
     }
@@ -540,17 +654,17 @@ fun WorkspaceScreen(
                 onDismiss = { showArchivedTasks = false },
                 onRefresh = onLoadArchivedThreads,
                 onUnarchive = onUnarchiveThread,
-                onDelete = { deleteArchivedTarget = it },
+                onDelete = { deleteArchivedTargetId = it.id },
             )
         }
     }
     deleteArchivedTarget?.let { thread ->
         DeleteArchivedThreadDialog(
             thread = thread,
-            onDismiss = { deleteArchivedTarget = null },
+            onDismiss = { deleteArchivedTargetId = null },
             onDelete = {
                 onDeleteArchivedThread(thread)
-                deleteArchivedTarget = null
+                deleteArchivedTargetId = null
             },
         )
     }
@@ -560,6 +674,7 @@ fun WorkspaceScreen(
 private fun WorkspaceSidebar(
     state: AppUiState,
     modifier: Modifier,
+    applyStatusBarInset: Boolean = true,
     onNewThread: () -> Unit,
     onOpenProjectPicker: () -> Unit,
     onSelectThread: (RemoteThread) -> Unit,
@@ -569,7 +684,7 @@ private fun WorkspaceSidebar(
     onOpenArchivedTasks: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    var searchQuery by remember(state.activeConnection?.id) { mutableStateOf("") }
+    var searchQuery by rememberSaveable(state.activeConnection?.id) { mutableStateOf("") }
     val filteredThreads = remember(state.threads, searchQuery) {
         val query = searchQuery.trim()
         val sorted = state.threads.sortedByDescending { it.updatedAt }
@@ -578,7 +693,10 @@ private fun WorkspaceSidebar(
     }
     val pinnedThreads = filteredThreads.filter { it.id in state.pinnedThreadIds }
     val recentThreads = filteredThreads.filterNot { it.id in state.pinnedThreadIds }
-    Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant).statusBarsPadding()) {
+    val sidebarModifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+    Column(
+        if (applyStatusBarInset) sidebarModifier.statusBarsPadding() else sidebarModifier,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -803,6 +921,7 @@ private fun ThreadActionsMenu(
     onCompact: (() -> Unit)? = null,
     compactEnabled: Boolean = true,
     onFork: (() -> Unit)? = null,
+    onChanges: (() -> Unit)? = null,
     onReview: (() -> Unit)? = null,
     isPinned: Boolean? = null,
     onSetPinned: (Boolean) -> Unit = {},
@@ -826,6 +945,13 @@ private fun ThreadActionsMenu(
                 text = { Text("分叉任务") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null) },
                 onClick = fork,
+            )
+        }
+        onChanges?.let { changes ->
+            DropdownMenuItem(
+                text = { Text("查看 Changes") },
+                leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                onClick = changes,
             )
         }
         onReview?.let { review ->
@@ -882,6 +1008,16 @@ private fun WorkspaceContent(
     onMenu: () -> Unit,
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
     onLoadComposerCatalog: () -> Unit,
+    onSearchRemoteFiles: (String) -> Unit,
+    onOpenChanges: () -> Unit,
+    onClearChanges: () -> Unit,
+    onStageChangedFile: (String) -> Unit,
+    onUnstageChangedFile: (String) -> Unit,
+    onStageAllChanges: () -> Unit,
+    onRevertChangedFile: (String, Boolean) -> Unit,
+    onCommitChanges: (String) -> Unit,
+    onInboundShareConsumed: (String) -> Unit,
+    onDiscardPendingSubmission: () -> Unit,
     onComposerSubmissionRestored: () -> Unit,
     onReconnect: () -> Unit,
     onStop: () -> Unit,
@@ -893,6 +1029,14 @@ private fun WorkspaceContent(
     onLoadMcpStatus: () -> Unit,
     onReloadMcpServers: () -> Unit,
     onStartMcpLogin: (String) -> Unit,
+    onReadMcpResource: (String, String) -> Unit,
+    onCallMcpTool: (String, String, String) -> Unit,
+    onClearMcpResult: () -> Unit,
+    onReloadSkills: () -> Unit,
+    onLoadPluginCatalog: () -> Unit,
+    onSetSkillEnabled: (RemoteSkill, Boolean) -> Unit,
+    onInstallPlugin: (RemotePlugin) -> Unit,
+    onUninstallPlugin: (RemotePlugin) -> Unit,
     onSubmitFeedback: (String, String) -> Unit,
     onSetGoal: (String) -> Unit,
     onSetGoalStatus: (ThreadGoalStatus) -> Unit,
@@ -915,20 +1059,32 @@ private fun WorkspaceContent(
     onOpenConnections: () -> Unit,
     onDismissNotice: () -> Unit,
     onFetchRemoteAsset: (String, Boolean) -> Unit,
+    onStartTerminal: () -> Unit,
+    onStopTerminal: () -> Unit,
+    onClearTerminal: () -> Unit,
+    onSendTerminalInput: (String) -> Unit,
+    onResizeTerminal: (Int, Int) -> Unit,
     modifier: Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    var showGoalEditor by remember(state.selectedThreadId) { mutableStateOf(false) }
-    var pendingGoalObjective by remember(state.selectedThreadId) { mutableStateOf<String?>(null) }
-    var showReviewDialog by remember(state.selectedThreadId) { mutableStateOf(false) }
-    var showMcpDialog by remember { mutableStateOf(false) }
-    var showStatusDialog by remember { mutableStateOf(false) }
-    var showFeedbackDialog by remember { mutableStateOf(false) }
-    var selectedRemoteFile by remember { mutableStateOf<RemoteFileReference?>(null) }
+    var showGoalEditor by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
+    var pendingGoalObjective by rememberSaveable(state.selectedThreadId) { mutableStateOf<String?>(null) }
+    var showReviewDialog by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
+    var showChanges by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
+    var showTerminal by rememberSaveable { mutableStateOf(false) }
+    var showMcpDialog by rememberSaveable { mutableStateOf(false) }
+    var showSkillsPlugins by rememberSaveable { mutableStateOf(false) }
+    var showStatusDialog by rememberSaveable { mutableStateOf(false) }
+    var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedRemoteFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedRemoteFileLabel by rememberSaveable { mutableStateOf("") }
+    val selectedRemoteFile = selectedRemoteFilePath?.let { RemoteFileReference(it, selectedRemoteFileLabel) }
     val conversationKey = state.selectedThreadId ?: "project:${state.selectedProjectPath.orEmpty()}"
-    val conversationListState = remember(conversationKey) { LazyListState() }
-    var followLatest by remember(conversationKey) { mutableStateOf(true) }
-    var hasPositionedConversation by remember(conversationKey) { mutableStateOf(false) }
+    val conversationListState = rememberSaveable(conversationKey, saver = LazyListState.Saver) {
+        LazyListState()
+    }
+    var followLatest by rememberSaveable(conversationKey) { mutableStateOf(true) }
+    var hasPositionedConversation by rememberSaveable(conversationKey) { mutableStateOf(false) }
     val currentThread = state.threads.firstOrNull { it.id == state.selectedThreadId }
     val hasCachedTimeline = state.selectedThreadId != null && state.timeline.isNotEmpty()
     val remoteAssetUi = RemoteAssetUiContext(
@@ -940,7 +1096,8 @@ private fun WorkspaceContent(
         dataSaverActive = state.isDataSaverActive,
         onFetch = onFetchRemoteAsset,
         onOpenFile = { reference ->
-            selectedRemoteFile = reference
+            selectedRemoteFilePath = reference.remotePath
+            selectedRemoteFileLabel = reference.label
             onFetchRemoteAsset(reference.remotePath, false)
         },
     )
@@ -989,14 +1146,39 @@ private fun WorkspaceContent(
                             )
                             ConnectionIndicator(state)
                         }
-                        if (currentThread != null) {
+                        if (state.connectionStatus == ConnectionStatus.CONNECTED || currentThread != null) {
+                            val connected = state.connectionStatus == ConnectionStatus.CONNECTED
                             ThreadHeaderOverflow(
-                                onRename = onRenameCurrentThread,
-                                onCompact = onCompactThread,
+                                onOpenSkillsPlugins = if (connected) {
+                                    { showSkillsPlugins = true }
+                                } else {
+                                    null
+                                },
+                                onOpenMcp = if (connected) {
+                                    {
+                                        showMcpDialog = true
+                                        onLoadMcpStatus()
+                                    }
+                                } else {
+                                    null
+                                },
+                                onOpenTerminal = if (connected) {
+                                    { showTerminal = true }
+                                } else {
+                                    null
+                                },
+                                onRename = currentThread?.let { { onRenameCurrentThread() } },
+                                onCompact = currentThread?.let { { onCompactThread() } },
                                 compactEnabled = !state.isTurnRunning,
-                                onFork = onForkThread,
-                                onReview = { showReviewDialog = true },
-                                onArchive = onArchiveCurrentThread,
+                                onFork = currentThread?.let { { onForkThread() } },
+                                onChanges = currentThread?.let {
+                                    {
+                                        showChanges = true
+                                        onOpenChanges()
+                                    }
+                                },
+                                onReview = currentThread?.let { { showReviewDialog = true } },
+                                onArchive = currentThread?.let { { onArchiveCurrentThread() } },
                             )
                         }
                     }
@@ -1092,6 +1274,9 @@ private fun WorkspaceContent(
                                 state = state,
                                 onSend = onSend,
                                 onLoadComposerCatalog = onLoadComposerCatalog,
+                                onSearchRemoteFiles = onSearchRemoteFiles,
+                                onInboundShareConsumed = onInboundShareConsumed,
+                                onDiscardPendingSubmission = onDiscardPendingSubmission,
                                 onComposerSubmissionRestored = onComposerSubmissionRestored,
                                 onStop = onStop,
                                 onCompactThread = onCompactThread,
@@ -1168,7 +1353,10 @@ private fun WorkspaceContent(
             reference = reference,
             state = state.remoteAssets[reference.remotePath],
             onRetry = { onFetchRemoteAsset(reference.remotePath, false) },
-            onDismiss = { selectedRemoteFile = null },
+            onDismiss = {
+                selectedRemoteFilePath = null
+                selectedRemoteFileLabel = ""
+            },
         )
     }
     if (showGoalEditor) {
@@ -1195,12 +1383,56 @@ private fun WorkspaceContent(
             },
         )
     }
-    if (showMcpDialog) {
-        McpStatusDialog(
+    if (showChanges) {
+        ChangesDialog(
             state = state,
-            onDismiss = { showMcpDialog = false },
+            onDismiss = {
+                showChanges = false
+                onClearChanges()
+            },
+            onRefresh = onOpenChanges,
+            onStartReview = onStartReview,
+            onStage = onStageChangedFile,
+            onUnstage = onUnstageChangedFile,
+            onStageAll = onStageAllChanges,
+            onRevert = onRevertChangedFile,
+            onCommit = onCommitChanges,
+        )
+    }
+    if (showTerminal) {
+        TerminalDialog(
+            state = state,
+            onClose = { showTerminal = false },
+            onStart = onStartTerminal,
+            onStop = onStopTerminal,
+            onClear = onClearTerminal,
+            onSend = onSendTerminalInput,
+            onResize = onResizeTerminal,
+        )
+    }
+    if (showSkillsPlugins) {
+        SkillsPluginsDialog(
+            state = state,
+            onDismiss = { showSkillsPlugins = false },
+            onReloadSkills = onReloadSkills,
+            onLoadPluginCatalog = onLoadPluginCatalog,
+            onSetSkillEnabled = onSetSkillEnabled,
+            onInstallPlugin = onInstallPlugin,
+            onUninstallPlugin = onUninstallPlugin,
+        )
+    }
+    if (showMcpDialog) {
+        McpBrowserDialog(
+            state = state,
+            onDismiss = {
+                showMcpDialog = false
+                onClearMcpResult()
+            },
             onRefresh = onReloadMcpServers,
             onLogin = onStartMcpLogin,
+            onReadResource = onReadMcpResource,
+            onCallTool = onCallMcpTool,
+            onClearResult = onClearMcpResult,
         )
     }
     if (showStatusDialog) {
@@ -1275,43 +1507,124 @@ private fun CachedConversationState(
 
 @Composable
 private fun ThreadHeaderOverflow(
-    onRename: () -> Unit,
-    onCompact: () -> Unit,
+    onOpenSkillsPlugins: (() -> Unit)?,
+    onOpenMcp: (() -> Unit)?,
+    onOpenTerminal: (() -> Unit)?,
+    onRename: (() -> Unit)?,
+    onCompact: (() -> Unit)?,
     compactEnabled: Boolean,
-    onFork: () -> Unit,
-    onReview: () -> Unit,
-    onArchive: () -> Unit,
+    onFork: (() -> Unit)?,
+    onChanges: (() -> Unit)?,
+    onReview: (() -> Unit)?,
+    onArchive: (() -> Unit)?,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }) {
-        Icon(Icons.Outlined.MoreVert, contentDescription = "任务操作")
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.testTag("thread-header-actions"),
+        ) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "任务操作")
         }
-        ThreadActionsMenu(
-            expanded = expanded,
-            onDismiss = { expanded = false },
-            onRename = {
-                expanded = false
-                onRename()
-            },
-            onCompact = {
-                expanded = false
-                onCompact()
-            },
-            compactEnabled = compactEnabled,
-            onFork = {
-                expanded = false
-                onFork()
-            },
-            onReview = {
-                expanded = false
-                onReview()
-            },
-            onArchive = {
-                expanded = false
-                onArchive()
-            },
-        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            onOpenSkillsPlugins?.let { open ->
+                DropdownMenuItem(
+                    text = { Text("Skills 与插件") },
+                    leadingIcon = { Icon(Icons.Outlined.Extension, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        open()
+                    },
+                )
+            }
+            onOpenMcp?.let { open ->
+                DropdownMenuItem(
+                    text = { Text("MCP") },
+                    leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        open()
+                    },
+                )
+            }
+            onOpenTerminal?.let { open ->
+                DropdownMenuItem(
+                    text = { Text("终端") },
+                    leadingIcon = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        open()
+                    },
+                )
+            }
+            val hasToolItems = onOpenSkillsPlugins != null || onOpenMcp != null || onOpenTerminal != null
+            val hasThreadItems = onRename != null || onCompact != null || onFork != null ||
+                onChanges != null || onReview != null || onArchive != null
+            if (hasToolItems && hasThreadItems) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+            }
+            onRename?.let { rename ->
+                DropdownMenuItem(
+                    text = { Text("重命名") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        rename()
+                    },
+                )
+            }
+            onCompact?.let { compact ->
+                DropdownMenuItem(
+                    text = { Text("压缩上下文") },
+                    leadingIcon = { Icon(Icons.Outlined.Compress, contentDescription = null) },
+                    enabled = compactEnabled,
+                    onClick = {
+                        expanded = false
+                        compact()
+                    },
+                )
+            }
+            onFork?.let { fork ->
+                DropdownMenuItem(
+                    text = { Text("分叉任务") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        fork()
+                    },
+                )
+            }
+            onChanges?.let { changes ->
+                DropdownMenuItem(
+                    text = { Text("查看 Changes") },
+                    leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        changes()
+                    },
+                )
+            }
+            onReview?.let { review ->
+                DropdownMenuItem(
+                    text = { Text("审查变更") },
+                    leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        review()
+                    },
+                )
+            }
+            onArchive?.let { archive ->
+                DropdownMenuItem(
+                    text = { Text("归档") },
+                    leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        archive()
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -2565,6 +2878,10 @@ private fun RemoteFileDialog(
 ) {
     val context = LocalContext.current
     val asset = state?.asset
+    var showMediaPreview by remember(asset?.localPath) { mutableStateOf(false) }
+    val previewableMedia = asset?.mimeType?.let {
+        it.startsWith("audio/") || it.startsWith("video/")
+    } == true
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
@@ -2598,6 +2915,11 @@ private fun RemoteFileDialog(
                 if (state?.error != null) {
                     Button(onClick = onRetry) { Text("重试") }
                 } else if (asset != null) {
+                    if (previewableMedia) {
+                        OutlinedButton(onClick = { showMediaPreview = true }) {
+                            Text("预览")
+                        }
+                    }
                     TextButton(onClick = {
                         launchRemoteFile(context, asset, share = false)
                         onDismiss()
@@ -2619,6 +2941,162 @@ private fun RemoteFileDialog(
             TextButton(onClick = onDismiss) { Text("关闭") }
         },
     )
+    if (showMediaPreview && asset != null) {
+        MediaPreviewDialog(
+            asset = asset,
+            onDismiss = { showMediaPreview = false },
+        )
+    }
+}
+
+@Composable
+private fun MediaPreviewDialog(
+    asset: RemoteAsset,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                asset.displayName,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            when {
+                asset.mimeType.startsWith("video/") -> VideoPreview(asset.localPath)
+                asset.mimeType.startsWith("audio/") -> AudioPreview(asset.localPath)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
+}
+
+@Composable
+private fun VideoPreview(path: String) {
+    var videoView by remember(path) { mutableStateOf<VideoView?>(null) }
+    AndroidView(
+        modifier = Modifier.fillMaxWidth().height(260.dp),
+        factory = { context ->
+            val view = VideoView(context)
+            val controller = MediaController(context).apply {
+                setAnchorView(view)
+            }
+            view.apply {
+                setVideoPath(path)
+                setMediaController(controller)
+                setOnPreparedListener { player ->
+                    player.isLooping = false
+                    start()
+                }
+                videoView = this
+            }
+        },
+    )
+    val activeVideoView = videoView
+    DisposableEffect(activeVideoView) {
+        onDispose { activeVideoView?.stopPlayback() }
+    }
+}
+
+@Composable
+private fun AudioPreview(path: String) {
+    var player by remember(path) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(path) { mutableStateOf(false) }
+    var durationMs by remember(path) { mutableStateOf(0) }
+    var positionMs by remember(path) { mutableStateOf(0) }
+    var playbackError by remember(path) { mutableStateOf<String?>(null) }
+    LaunchedEffect(path) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                MediaPlayer().apply {
+                    setDataSource(path)
+                    prepare()
+                }
+            }.getOrNull()
+        }
+        player = loaded
+        durationMs = loaded?.duration?.coerceAtLeast(0) ?: 0
+        if (loaded == null) playbackError = "无法打开音频文件"
+        loaded?.setOnCompletionListener {
+            isPlaying = false
+            positionMs = durationMs
+        }
+    }
+    LaunchedEffect(isPlaying, player) {
+        while (isPlaying) {
+            player?.let { positionMs = it.currentPosition }
+            delay(400)
+        }
+    }
+    val activePlayer = player
+    DisposableEffect(activePlayer) {
+        onDispose {
+            runCatching { activePlayer?.stop() }
+            runCatching { activePlayer?.release() }
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 25.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        playbackError?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
+        IconButton(
+            enabled = player != null,
+            onClick = {
+                val current = player ?: return@IconButton
+                runCatching {
+                    if (isPlaying) {
+                        current.pause()
+                        positionMs = current.currentPosition
+                    } else {
+                        current.start()
+                    }
+                }.onSuccess {
+                    playbackError = null
+                    isPlaying = !isPlaying
+                }.onFailure { error ->
+                    playbackError = error.message ?: "音频播放失败"
+                    isPlaying = false
+                }
+            },
+        ) {
+            Icon(
+                if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                contentDescription = if (isPlaying) "暂停" else "播放",
+                modifier = Modifier.size(42.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(formatMediaTime(positionMs), style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat().coerceAtLeast(1f)),
+                onValueChange = { value ->
+                    positionMs = value.toInt()
+                    player?.seekTo(positionMs)
+                },
+                valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                enabled = durationMs > 0,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            Text(formatMediaTime(durationMs), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun formatMediaTime(milliseconds: Int): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
 private fun launchRemoteFile(context: Context, asset: RemoteAsset, share: Boolean) {
@@ -2775,6 +3253,9 @@ private fun Composer(
     state: AppUiState,
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
     onLoadComposerCatalog: () -> Unit,
+    onSearchRemoteFiles: (String) -> Unit,
+    onInboundShareConsumed: (String) -> Unit,
+    onDiscardPendingSubmission: () -> Unit,
     onComposerSubmissionRestored: () -> Unit,
     onStop: () -> Unit,
     onCompactThread: () -> Unit,
@@ -2815,6 +3296,7 @@ private fun Composer(
     var showRemotePathPicker by remember(state.selectedThreadId) { mutableStateOf(false) }
     var connectionMenuOpen by remember { mutableStateOf(false) }
     var goalModeActive by remember(state.selectedThreadId) { mutableStateOf(false) }
+    var restoredPendingSubmission by remember(state.selectedThreadId) { mutableStateOf(false) }
     var policyMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val composerScope = rememberCoroutineScope()
@@ -2870,6 +3352,7 @@ private fun Composer(
         attachments = failed.images
         fileAttachments = failed.files
         goalModeActive = failed.asGoal
+        restoredPendingSubmission = true
         attachmentError = "发送失败，内容已恢复到输入框，可以直接重试"
         onComposerSubmissionRestored()
     }
@@ -2877,15 +3360,77 @@ private fun Composer(
     val selectedModel = state.models.firstOrNull { it.id == state.selectedModel }
     val selectedServiceTier = selectedModel?.serviceTiers?.firstOrNull { it.id == state.selectedServiceTier }
     val supportsImages = selectedModel?.inputModalities?.any { it.equals("image", true) } == true
+    LaunchedEffect(state.inboundComposerShare?.id, state.selectedThreadId, supportsImages) {
+        val share = state.inboundComposerShare ?: return@LaunchedEffect
+        val importedImages = mutableListOf<ComposerImageAttachment>()
+        val importedFiles = mutableListOf<ComposerFileAttachment>()
+        var firstError: String? = null
+        withContext(Dispatchers.IO) {
+            share.uris.forEach { rawUri ->
+                runCatching {
+                    val uri = Uri.parse(rawUri)
+                    val mimeType = context.contentResolver.getType(uri).orEmpty()
+                    if (mimeType.startsWith("image/") && supportsImages) {
+                        importedImages += readComposerImageAttachment(
+                            context = context,
+                            uri = uri,
+                            dataSaver = state.isDataSaverActive,
+                        )
+                    } else {
+                        importedFiles += readComposerFileAttachment(
+                            context = context,
+                            uri = uri,
+                            maxBytes = uploadFileLimitBytes,
+                        )
+                    }
+                }.onFailure { error ->
+                    if (firstError == null) {
+                        firstError = error.message ?: "无法导入分享的文件"
+                    }
+                }
+            }
+        }
+        if (share.text.isNotBlank()) {
+            val existing = text.text.trimEnd()
+            val merged = if (existing.isBlank()) {
+                share.text
+            } else {
+                "$existing\n\n${share.text}"
+            }
+            text = TextFieldValue(merged, TextRange(merged.length))
+        }
+        if (importedImages.isNotEmpty()) {
+            attachments = (attachments + importedImages).takeLast(MAX_COMPOSER_IMAGES)
+        }
+        if (importedFiles.isNotEmpty()) {
+            val updated = (fileAttachments + importedFiles).takeLast(MAX_COMPOSER_FILES)
+            val keepIds = updated.mapTo(mutableSetOf()) { it.id }
+            fileAttachments.filterNot { it.id in keepIds }.forEach { dropped ->
+                runCatching { File(dropped.localPath).delete() }
+            }
+            fileAttachments = updated
+        }
+        attachmentError = firstError
+        onInboundShareConsumed(share.id)
+    }
     val selectedThread = state.threads.firstOrNull { it.id == state.selectedThreadId }
     val cwd = selectedThread?.cwd?.takeIf(String::isNotBlank) ?: state.selectedProjectPath.orEmpty()
     val addMenuSkills = state.skills.filter { it.enabled && (it.cwds.isEmpty() || cwd in it.cwds) }
     val addMenuPlugins = state.plugins.filter { it.enabled }
     val planModeAvailable = state.collaborationModes.any { it.mode == "plan" }
     val trigger = findComposerTrigger(text.text, text.selection.start)
-    LaunchedEffect(trigger?.kind, addMenuOpen, cwd) {
+    LaunchedEffect(trigger?.kind, trigger?.query, addMenuOpen, cwd) {
         if (trigger?.kind == ComposerTriggerKind.MENTION || addMenuOpen) {
             onLoadComposerCatalog()
+        }
+        if (trigger?.kind == ComposerTriggerKind.FILE_MENTION) {
+            val query = trigger.query.trim()
+            if (query.isBlank()) {
+                onSearchRemoteFiles("")
+            } else {
+                delay(180)
+                onSearchRemoteFiles(query)
+            }
         }
     }
     val inlineGoalObjective = extractGoalSlashObjective(text.text)?.takeIf(String::isNotBlank)
@@ -2949,6 +3494,20 @@ private fun Composer(
                         )
                     }
             }
+        }
+    } else {
+        emptyList()
+    }
+    val fileOptions = if (trigger?.kind == ComposerTriggerKind.FILE_MENTION) {
+        state.fileMatches.map { match ->
+            ComposerMentionOption(
+                kind = ComposerMentionKind.FILE,
+                title = match.fileName,
+                name = match.path,
+                description = match.path,
+                path = match.path,
+                token = composerFileToken(match.path),
+            )
         }
     } else {
         emptyList()
@@ -3072,8 +3631,11 @@ private fun Composer(
                     triggerKind = trigger.kind,
                     slashCommands = slashCommands,
                     mentionOptions = mentionOptions,
+                    fileOptions = fileOptions,
                     loading = state.isComposerCatalogLoading,
                     error = state.composerCatalogError,
+                    fileSearchLoading = state.isFileSearchLoading,
+                    fileSearchError = state.fileSearchError,
                     mentionKindFilter = mentionKindFilter,
                     onSlashCommand = ::executeSlashCommand,
                     onMention = { option ->
@@ -3085,6 +3647,15 @@ private fun Composer(
                             token = option.token,
                         )).distinctBy { "${it.kind}:${it.path}" }
                         mentionKindFilter = null
+                    },
+                    onFile = { option ->
+                        replaceTrigger("${option.token} ")
+                        selectedMentions = (selectedMentions + ComposerMention(
+                            kind = ComposerMentionKind.FILE,
+                            name = option.name,
+                            path = option.path,
+                            token = option.token,
+                        )).distinctBy { "${it.kind}:${it.path}" }
                     },
                 )
             }
@@ -3277,12 +3848,36 @@ private fun Composer(
                         }
                     }
                     attachmentError?.let { error ->
-                        Text(
-                            error,
-                            modifier = Modifier.padding(bottom = 5.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                error,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            if (restoredPendingSubmission) {
+                                TextButton(
+                                    onClick = {
+                                        text = TextFieldValue()
+                                        selectedMentions = emptyList()
+                                        attachments = emptyList()
+                                        fileAttachments.forEach { attachment ->
+                                            runCatching { File(attachment.localPath).delete() }
+                                        }
+                                        fileAttachments = emptyList()
+                                        goalModeActive = false
+                                        restoredPendingSubmission = false
+                                        attachmentError = null
+                                        onDiscardPendingSubmission()
+                                    },
+                                ) {
+                                    Text("丢弃")
+                                }
+                            }
+                        }
                     }
                     BasicTextField(
                         value = text,
@@ -3507,6 +4102,7 @@ private fun Composer(
                                             attachmentError = null
                                             mentionKindFilter = null
                                             goalModeActive = false
+                                            restoredPendingSubmission = false
                                             onSend(
                                                 submittedText,
                                                 submittedMentions,
@@ -5130,11 +5726,15 @@ private fun ComposerSuggestionPopup(
     triggerKind: ComposerTriggerKind,
     slashCommands: List<SlashCommand>,
     mentionOptions: List<ComposerMentionOption>,
+    fileOptions: List<ComposerMentionOption>,
     loading: Boolean,
     error: String?,
+    fileSearchLoading: Boolean,
+    fileSearchError: String?,
     mentionKindFilter: ComposerMentionKind?,
     onSlashCommand: (SlashCommand) -> Unit,
     onMention: (ComposerMentionOption) -> Unit,
+    onFile: (ComposerMentionOption) -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().widthIn(max = 840.dp)
@@ -5158,12 +5758,41 @@ private fun ComposerSuggestionPopup(
                         onClick = { onSlashCommand(command) },
                     )
                 }
+            } else if (triggerKind == ComposerTriggerKind.FILE_MENTION) {
+                item {
+                    Text(
+                        "文件",
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(fileOptions, key = { "file-${it.path}" }) { option ->
+                    ComposerPopupRow(
+                        icon = Icons.Outlined.Description,
+                        title = option.title,
+                        description = option.description,
+                        onClick = { onFile(option) },
+                    )
+                }
+                if (fileOptions.isEmpty()) {
+                    item {
+                        ComposerPopupMessage(
+                            when {
+                                fileSearchLoading -> "正在搜索远端文件…"
+                                !fileSearchError.isNullOrBlank() -> fileSearchError
+                                else -> "继续输入文件名，或检查当前项目目录"
+                            },
+                        )
+                    }
+                }
             } else {
                 item {
                     Text(
                         when (mentionKindFilter) {
                             ComposerMentionKind.SKILL -> "技能"
                             ComposerMentionKind.PLUGIN -> "插件"
+                            ComposerMentionKind.FILE -> "文件"
                             null -> "技能与插件"
                         },
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
@@ -5175,7 +5804,11 @@ private fun ComposerSuggestionPopup(
                     val detail = option.description.takeIf(String::isNotBlank)
                         ?.let { "${option.token} · $it" } ?: option.token
                     ComposerPopupRow(
-                        icon = if (option.kind == ComposerMentionKind.SKILL) Icons.Outlined.Psychology else Icons.Outlined.Extension,
+                        icon = when (option.kind) {
+                            ComposerMentionKind.SKILL -> Icons.Outlined.Psychology
+                            ComposerMentionKind.PLUGIN -> Icons.Outlined.Extension
+                            ComposerMentionKind.FILE -> Icons.Outlined.Description
+                        },
                         title = option.title,
                         description = detail,
                         onClick = { onMention(option) },

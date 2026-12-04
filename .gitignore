@@ -13,3 +13,9 @@
 *.keystore
 *.log
 *.pyc
+
+# Local QA captures
+/codex-physical-test.txt
+/offline.png
+/physical-*.png
+/window.xml

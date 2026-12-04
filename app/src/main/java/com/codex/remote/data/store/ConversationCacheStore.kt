@@ -88,6 +88,12 @@ class ConversationCacheStore(context: Context) {
         }.getOrNull()
     }
 
+    suspend fun delete(connectionId: String, threadId: String) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            runCatching { conversationFile(connectionId, threadId).delete() }
+        }
+    }
+
     suspend fun prune() = withContext(Dispatchers.IO) {
         val files = root.listFiles { file -> file.isFile && file.extension == "json" }
             ?.filterNot { it.name == SELECTION_FILE }

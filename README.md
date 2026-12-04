@@ -1,106 +1,200 @@
 # Codex over SSH
 
-**codex-andriod-over-ssh** — 一个通过 SSH 连接远端 Codex Desktop 的 Android 客户端。
+**把远端 Codex 带到手机。**
 
-**中文** | [English](README.en.md)
+手机负责查看、输入、文件和审批；代码、账号、工具调用与任务执行始终留在你自己的电脑上。
+
+[中文](README.md) | [English](README.en.md)
 
 [![Android CI](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml/badge.svg)](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml)
+[![GitHub release](https://img.shields.io/github/v/release/yfszelda169/codex-andriod-over-ssh)](https://github.com/yfszelda169/codex-andriod-over-ssh/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> 本仓库：[yfszelda169/codex-andriod-over-ssh](https://github.com/yfszelda169/codex-andriod-over-ssh)
+> 当前源码版本：`0.4.1`
+>
+> 仓库：[yfszelda169/codex-andriod-over-ssh](https://github.com/yfszelda169/codex-andriod-over-ssh)
 >
 > 基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改。
 
-## 简介
+![手机端会话界面](docs/images/04-workspace-chat.png)
 
-这是一个 Android 客户端，用来通过 SSH 连接远端 Codex Desktop。每个保存的连接对应一台远程主机；连接成功后，应用会把该主机上所有可继续的 Codex 会话导入进来，并按会话的工作目录自动归类到不同项目。
+## 它是什么
 
-应用本身不运行本地 Agent。它通过 SSH 在远端启动 `codex app-server`，再用 JSONL 协议与之通信；真正的 Agent 运行、代码仓库访问、登录认证、工具调用和审批，都由远端安装的 Codex 处理。
+Codex over SSH 是一个 Android 远程客户端。它通过 SSH 连接电脑上的 Codex CLI，并使用官方 `codex app-server` 协议读取会话、发送消息和处理审批。
 
-No project path is configured on Android. Existing projects and conversations
-come from the remote Codex history returned by `thread/list`.
-The project picker can browse the configured remote root, create a named project
-folder over SFTP, and start a new task directly in that folder.
-Opening a conversation resumes its live app-server subscription while loading
-only the latest five full turns; older turns are fetched as the chat is scrolled
-to the top, with a legacy full-history fallback for older Codex hosts.
-
-## 本分支的主要改动
-
-- 界面和错误提示已中文化
-- 新增设置页：点击齿轮进入设置，可在其中管理远程主机
-- 支持跟随系统、白色主题和黑色主题
-- 时间线里的命令、思考过程、工具调用和代码审查等过程块默认收起
-- 支持在远端选择项目目录
-- 启用 SSH keep-alive，弱网或切换网络时连接更稳定
-- Codex 主机已有常驻 app-server daemon 时，自动启用断线续跑
-
-Final answers can reference files on the Codex host with normal Markdown image
-and link syntax. Remote images are fetched over the existing SSH/SFTP connection
-and rendered inline; other linked files can be fetched into the app cache, then
-opened or handed to Android's share/save sheet with their original filename.
-
-The local settings include an optional mobile-data saver with three policies:
-off, metered networks only (default), or always. While active it loads only the
-first thread-list page, keeps the initial history to two turns, skips archived
-thread prefetching, and requires an explicit tap before fetching remote images.
-
-Each app launch begins with a half-second "Codex over SSH" splash. When a previous
-host is configured, the app probes SSH in parallel; failures open a dedicated
-connection-failure screen with retry and connection-settings actions.
-
-## Install
-
-- 一台支持密码或 PEM/OpenSSH 私钥登录的 OpenSSH 主机。
-- 远端已安装 `codex`，并且能在登录 shell 中直接运行（`codex --version`）。
-- 远端主机上有可用的 Codex 账号。应用会复用已有的 API Key 或 ChatGPT 登录状态；需要登录时，会走官方的设备码流程。
-- 建议使用可信、权限尽量小的远程用户。
-
-## 工作方式
-
-Android 端不需要配置项目路径。项目和会话都来自远端 Codex 的历史记录，由 `thread/list` 返回。
-
-打开会话后，应用会恢复与 app-server 的实时订阅，先加载最近 5 轮完整对话；向上滚动时再继续加载更早的轮次。连接旧版 Codex Desktop 时，则回退为读取完整历史。
-
-模型和推理强度选项也来自远端，通过 `model/list` 获取。因此可选模型会跟随远端 Codex 的版本和账号配置，而不是在 Android 端硬编码。
-
-输入区（Composer）调用的也是远端 app-server 的同一套能力，包括 Plan 模式、服务等级、权限配置、图片输入、运行中转向（steering）、目标（Goals）、上下文压缩、Fork 会话、代码审查、MCP 状态、远端技能和已安装插件。会话置顶状态保存在远端 Codex 的线程记录里，而不是只存在 Android 本地。
-
-### 断线续跑（可选）
-
-如果 Codex 主机已经运行官方的常驻 app-server daemon，应用会通过 Codex 自带的代理连接本机控制 socket，不需要 `nc` 或其他 bridge。手机锁屏、断网或 SSH 断开时，任务仍由主机继续执行；重新连接后可以接着查看进度和最终结果。
-
-没有检测到常驻服务时，应用会自动回退到普通的 stdio 模式，并在会话顶部显示信息图标。点开图标可以复制一段发给 Codex 主机的说明，让主机上的 Codex 协助开启断线续跑。应用不会自动安装或启动远端常驻服务；目前自动识别 macOS 和 Linux 主机。
-
-## 安装
-
-本仓库目前只提供源码，还没有发布 APK。请用 Android Studio 打开本目录，或运行 `./gradlew assembleDebug` 自行构建。
-
-也可以从 [Hao Liu 的 release](https://github.com/liuhao-labs/codex-remote-android/releases/latest) 下载原项目的 APK。安装时，Android 可能会提示允许浏览器或文件管理器安装应用。
-
-## 源码
-
-```bash
-git clone https://github.com/yfszelda169/codex-andriod-over-ssh.git
+```text
+Android App
+    │ SSH
+    ▼
+codex app-server ── 普通 stdio 模式
+    │
+    └── codex app-server proxy ── 官方 daemon（可选）
 ```
 
-## 构建
+- 手机不运行 Agent，也不需要安装 Node.js 或 Codex。
+- 图片和文件通过 SSH/SFTP 传输。
+- 凭据使用 Android Keystore 加密，不经过第三方云端。
+- 支持手机和 600dp 以上平板布局。
 
-在 Android Studio 中打开本目录，或安装 JDK 17 和 Android SDK 35 后运行：
+## 截图
+
+| 首次使用 | 连接主机 | 流量设置 |
+| --- | --- | --- |
+| <img src="docs/images/01-onboarding-welcome.png" width="240" alt="首次使用"> | <img src="docs/images/02-onboarding-connection.png" width="240" alt="连接主机"> | <img src="docs/images/03-onboarding-preferences.png" width="240" alt="流量设置"> |
+
+| 会话 | 项目抽屉 | 设置 |
+| --- | --- | --- |
+| <img src="docs/images/04-workspace-chat.png" width="240" alt="会话"> | <img src="docs/images/05-workspace-drawer.png" width="240" alt="项目抽屉"> | <img src="docs/images/06-settings.png" width="240" alt="设置"> |
+
+## 快速开始
+
+> [!IMPORTANT]
+> **使用前先配置好手机到 Codex SSH 主机的网络路径。**
+>
+> - 手机和主机在同一局域网时，可以直接连接。
+> - 不在同一局域网时，必须先配置内网穿透；如果 Codex SSH 主机已经配置好 Tailscale，可以直接使用现有 Tailscale。
+> - 自建穿透建议优先使用 **Headscale 部署本地 Tailscale 控制面**，或使用**本地 WireGuard 服务**。不建议依赖不可控的第三方公网穿透。
+> - 如果在中国境内使用 WireGuard，Codex SSH 主机也必须部署在中国境内；不要把主机放在境外。
+> - 不要把 SSH 的 22 端口直接暴露到公网。
+
+### 1. 准备电脑
+
+电脑需要：
+
+- macOS 或 Linux（推荐），或可用的 Windows OpenSSH 环境。
+- OpenSSH Server，支持密码或 PEM/OpenSSH 私钥登录。
+- 已启用 SFTP。
+- 已安装并登录 Codex CLI。
+- 手机可以访问该主机；同一局域网、Tailscale、WireGuard 或端口转发均可。
+
+在电脑的登录终端中确认：
+
+```bash
+codex --version
+codex app-server proxy --help
+```
+
+### 2. 安装 App
+
+从 [GitHub Releases](https://github.com/yfszelda169/codex-andriod-over-ssh/releases) 下载 APK。Releases 可能暂时落后于主分支，最新源码版本以 `app/build.gradle.kts` 为准。
+
+也可以直接从源码构建：
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-在已连接的模拟器或 Android 设备上运行设备端回归测试：
+### 3. 连接远程主机
+
+在 App 中填写：
+
+- 主机地址和 SSH 端口
+- 用户名
+- 密码，或 OpenSSH/PEM 私钥及可选口令
+
+首次连接会显示 SSH 主机指纹。确认 SHA-256 指纹后，App 才会发送认证信息。连接成功后，远端项目和会话会自动导入。
+
+## 断线续跑
+
+普通 stdio 模式下，SSH 断开时对应 app-server 进程会结束，运行中的任务也可能中断。
+
+如果电脑上启用了官方 app-server daemon，手机锁屏、断网或 SSH 断开后，任务仍会在电脑上继续。App 会自动通过 `codex app-server proxy` 重连，不需要 `nc` 或额外 bridge。
+
+macOS/Linux 上启用：
+
+```bash
+codex app-server daemon bootstrap
+codex app-server daemon version
+```
+
+检查控制 socket：
+
+```bash
+test -S "$HOME/.codex/app-server-control/app-server-control.sock" && echo ready
+```
+
+说明：
+
+- `bootstrap` 当前启动的是 detached 托管进程，不等同于 macOS LaunchAgent 或 systemd 开机自启。
+- 如果希望重启电脑后仍自动运行，需要额外配置登录启动项，或在每次登录后执行 `codex app-server daemon start`。
+- 目前断线续跑主要验证 macOS/Linux；Windows 可以使用基础连接，但 daemon 自动识别不是主要支持路径。
+
+## 主要功能
+
+- 会话、项目、归档、置顶、重命名、Fork 和上下文压缩
+- 流式输出、运行中转向、Plan、Goals、停止与审批
+- 模型、推理强度、服务等级和权限配置
+- `@` 远端文件模糊搜索、图片输入、文件上传和下载
+- 图片/音频/视频预览，以及 Android 文本、图片、文件分享
+- 交互式终端、MCP 状态与 OAuth、Skills 启停、插件安装管理
+- Changes、逐文件 diff、行内评论、暂存、提交、撤销和基线分支审查
+- 任务完成/审批通知，点击直达对应会话
+- 今日 Token 收发统计、跨重启保留
+- 主题、字号、流量节省、SSH keepalive
+- 手机抽屉布局、平板常驻侧栏和双列设置页
+
+更多功能对照见 [DESKTOP_PARITY.zh.md](docs/DESKTOP_PARITY.zh.md)。
+
+## 安全设计
+
+- 密码、私钥和口令使用 Android Keystore 中的 AES-GCM 密钥加密。
+- Android 备份和设备迁移不包含 App 数据。
+- SSH 主机指纹首次显式确认；主机密钥变化后连接会被阻止。
+- App 不提供云中转，不把代码或凭据发送到第三方服务。
+- 默认远程权限为 `workspace-write` + `on-request`；完全访问需要用户明确开启。
+
+请使用专用、权限尽量小的远程账号，并优先通过 Tailscale、WireGuard 或内网访问 SSH，不建议直接把 22 端口暴露到公网。
+
+## 系统要求
+
+### 手机
+
+- Android 8.0（API 26）及以上
+- 2GB 内存可运行，4GB 更舒适
+- 建议预留 300–500MB 用于缓存、图片和文件
+
+### 电脑
+
+- 建议 8GB 内存，16GB 更舒适；SSD 和稳定网络
+- 普通项目至少预留 10GB 可用空间
+- 项目包含大型编译、模拟器或机器学习任务时，按项目本身要求配置
+- 电脑需保持开机和网络在线
+
+### 兼容性
+
+当前重点验证基线为 Codex CLI `0.164.0`。其他版本通常可以连接，但 Codex 跨大版本升级后应先做协议回归测试。
+
+## 常见问题
+
+| 现象 | 处理 |
+| --- | --- |
+| `codex: command not found` | 确认 Codex 安装在 SSH 登录 shell 的 `PATH` 中 |
+| 提示主机指纹变化 | 先核对电脑的 SSH 主机公钥，不要直接忽略 |
+| 无法上传/预览远端文件 | 确认 SSH 服务启用了 SFTP subsystem |
+| 提示会话正在被其他客户端占用 | 关闭 Desktop 或其他客户端中的同一会话后重试 |
+| 不能断线续跑 | 检查官方 daemon socket，并确认 `codex app-server proxy --help` 可用 |
+| 电脑重启后 daemon 不在 | 重新执行 `codex app-server daemon start`，或配置登录自启 |
+
+## 从源码构建
+
+要求：
+
+- JDK 17
+- Android SDK 35
+
+```bash
+git clone https://github.com/yfszelda169/codex-andriod-over-ssh.git
+cd codex-andriod-over-ssh
+./gradlew assembleDebug
+```
+
+运行 Android 设备回归测试：
 
 ```bash
 ./gradlew connectedDebugAndroidTest
 ```
 
-首次通过 SSH 连接时，应用会要求你确认主机的 SHA-256 指纹，确认后才会发送密码或私钥。此后如果主机密钥发生变化，连接会被阻止，直到你编辑该连接并清除已保存的指纹。
-
-构建签名 release 版本前，请先设置以下环境变量：
+构建签名 release 前设置：
 
 ```text
 CODEX_REMOTE_KEYSTORE_PATH
@@ -109,13 +203,20 @@ CODEX_REMOTE_KEY_ALIAS
 CODEX_REMOTE_KEY_PASSWORD
 ```
 
-签名材料必须放在仓库之外。APK、keystore、本地 SDK 配置、构建缓存和 QA 截图都已被 `.gitignore` 排除。
+签名材料和 APK 不要提交到仓库。
+
+## 文档
+
+- [架构与协议边界](docs/ARCHITECTURE.md)
+- [桌面功能对照](docs/DESKTOP_PARITY.zh.md)
+- [平板布局规范](docs/PAD_LAYOUT.zh.md)
+- [资源与首启优化计划](docs/RESOURCE_AND_FIRST_RUN_PLAN.md)
 
 ## 致谢
 
-本项目基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改而来，感谢原作者的设计和实现。
+本项目基于 Hao Liu 的 [codex-remote-android](https://github.com/liuhao-labs/codex-remote-android) 修改而来。
 
-也感谢 [OpenAI Codex](https://github.com/openai/codex) 项目提供的 app-server 协议和开源实现。
+也感谢 [OpenAI Codex](https://github.com/openai/codex) 提供的 app-server 协议和开源实现。
 
 - 原项目：Copyright 2026 Hao Liu，Apache License 2.0
 - OpenAI Codex：Copyright 2025 OpenAI，Apache License 2.0
@@ -125,4 +226,4 @@ CODEX_REMOTE_KEY_PASSWORD
 
 ## 许可证
 
-本项目使用 [Apache License 2.0](LICENSE)。版权与归属信息见 [NOTICE](NOTICE)。
+[Apache License 2.0](LICENSE)。版权与归属信息见 [NOTICE](NOTICE)。

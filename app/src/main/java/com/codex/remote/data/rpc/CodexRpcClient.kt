@@ -17,8 +17,14 @@ import com.codex.remote.domain.RemoteAccount
 import com.codex.remote.domain.RemoteCollaborationMode
 import com.codex.remote.domain.RemoteDeviceLogin
 import com.codex.remote.domain.RemoteFileMetadata
+import com.codex.remote.domain.RemoteFileMatch
 import com.codex.remote.domain.RemoteModel
 import com.codex.remote.domain.RemoteMcpServerStatus
+import com.codex.remote.domain.RemoteMcpServerConfig
+import com.codex.remote.domain.RemoteMcpResource
+import com.codex.remote.domain.RemoteMcpResourceContent
+import com.codex.remote.domain.RemoteMcpResourceTemplate
+import com.codex.remote.domain.RemoteMcpTool
 import com.codex.remote.domain.RemotePlugin
 import com.codex.remote.domain.RemotePermissionProfile
 import com.codex.remote.domain.RemotePathEntry
@@ -27,6 +33,7 @@ import com.codex.remote.domain.RemoteServerInfo
 import com.codex.remote.domain.RemoteSkill
 import com.codex.remote.domain.RemoteThread
 import com.codex.remote.domain.RemoteConfigSnapshot
+import com.codex.remote.domain.RemoteChanges
 import com.codex.remote.domain.RemoteThreadHistoryPage
 import com.codex.remote.domain.RemoteThreadSession
 import com.codex.remote.domain.RemoteThreadSettingsSnapshot
@@ -38,6 +45,7 @@ import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.domain.ThreadGoal
 import com.codex.remote.domain.ThreadGoalStatus
+import com.codex.remote.domain.buildRemoteChanges
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +77,8 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.Closeable
 import java.io.File
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -93,6 +103,12 @@ sealed interface AppServerEvent {
     data class RateLimitsUpdated(val rateLimits: RemoteRateLimits) : AppServerEvent
     data class ContextCompacted(val threadId: String) : AppServerEvent
     data class McpLoginCompleted(val name: String, val success: Boolean, val error: String?) : AppServerEvent
+    data class TerminalOutput(
+        val processId: String,
+        val text: String,
+        val stream: String,
+        val capReached: Boolean,
+    ) : AppServerEvent
     data class ThreadSettingsUpdated(
         val threadId: String,
         val settings: RemoteThreadSettingsSnapshot,
@@ -108,6 +124,12 @@ sealed interface AppServerEvent {
 }
 
 class RpcException(message: String, val code: Int? = null) : Exception(message)
+
+data class RemoteCommandResult(
+    val exitCode: Int,
+    val stdout: String,
+    val stderr: String,
+)
 
 class CodexRpcClient(
     private val transport: ActiveSshTransport,
@@ -266,9 +288,291 @@ class CodexRpcClient(
                 val marketplaceName = marketplace.string("name").orEmpty()
                 marketplace.array("plugins").mapNotNull { parsePlugin(it, marketplaceName) }
             }
-            .filter { it.enabled }
             .distinctBy { it.id }
             .sortedWith(compareBy<RemotePlugin> { it.displayName.lowercase() }.thenBy { it.id })
+    }
+
+    suspend fun listMarketplacePlugins(
+        cwds: List<String>,
+        forceRefetch: Boolean = true,
+    ): List<RemotePlugin> {
+        val result = request(
+            "plugin/list",
+            buildJsonObject {
+                put("cwds", buildJsonArray { cwds.filter(String::isNotBlank).forEach { add(JsonPrimitive(it)) } })
+                put("forceRefetch", forceRefetch)
+            },
+        )
+        return result.array("marketplaces").flatMap { element ->
+            val marketplace = element.asObject() ?: return@flatMap emptyList()
+            val marketplaceName = marketplace.string("name").orEmpty()
+            val marketplacePath = marketplace.string("path")
+            marketplace.array("plugins").mapNotNull { value ->
+                parseMarketplacePlugin(value, marketplaceName, marketplacePath)
+            }
+        }.distinctBy { it.id }.sortedBy { it.displayName.lowercase() }
+    }
+
+    suspend fun installPlugin(plugin: RemotePlugin) {
+        request(
+            "plugin/install",
+            buildJsonObject {
+                put("pluginName", plugin.name)
+                plugin.marketplacePath?.let { put("marketplacePath", it) }
+                plugin.remoteMarketplaceName?.let { put("remoteMarketplaceName", it) }
+                put("installAttemptId", "android-${UUID.randomUUID()}")
+            },
+        )
+    }
+
+    suspend fun uninstallPlugin(pluginId: String) {
+        request("plugin/uninstall", buildJsonObject { put("pluginId", pluginId) })
+    }
+
+    suspend fun readPluginDetail(plugin: RemotePlugin): String {
+        val result = request(
+            "plugin/read",
+            buildJsonObject {
+                put("pluginName", plugin.name)
+                plugin.marketplacePath?.let { put("marketplacePath", it) }
+                plugin.remoteMarketplaceName?.let { put("remoteMarketplaceName", it) }
+            },
+        )
+        return result.obj("plugin")?.toString() ?: result.toString()
+    }
+
+    suspend fun setSkillEnabled(skill: RemoteSkill, enabled: Boolean): Boolean {
+        val result = request(
+            "skills/config/write",
+            buildJsonObject {
+                put("name", skill.name)
+                put("path", skill.path)
+                put("enabled", enabled)
+            },
+        )
+        return result.booleanOrDefault("effectiveEnabled", enabled)
+    }
+
+    suspend fun fuzzyFileSearch(root: String, query: String): List<RemoteFileMatch> {
+        val normalizedRoot = root.trim()
+        val normalizedQuery = query.trim()
+        if (normalizedRoot.isBlank() || normalizedQuery.isBlank()) return emptyList()
+        val result = request(
+            "fuzzyFileSearch",
+            buildJsonObject {
+                put("query", normalizedQuery)
+                put("roots", buildJsonArray { add(JsonPrimitive(normalizedRoot)) })
+            },
+        )
+        return result.array("files").mapNotNull { element ->
+            val file = element.asObject() ?: return@mapNotNull null
+            val path = file.string("path")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            if (path.split('/', '\\').any { it == ".git" || it == ".hg" || it == ".svn" }) {
+                return@mapNotNull null
+            }
+            RemoteFileMatch(
+                path = path,
+                fileName = file.string("fileName") ?: file.string("file_name") ?: path.substringAfterLast('/'),
+                matchType = file.string("matchType") ?: file.string("match_type") ?: "file",
+                score = file["score"]?.jsonPrimitive?.longOrNull?.toInt() ?: 0,
+            )
+        }
+    }
+
+    suspend fun readRemoteChanges(cwd: String): RemoteChanges {
+        val normalizedCwd = cwd.trim()
+        if (normalizedCwd.isBlank()) throw RpcException("当前任务没有工作目录")
+        val status = runRemoteCommand(
+            command = listOf("git", "-C", normalizedCwd, "status", "--porcelain=v1", "--branch"),
+        )
+        if (status.exitCode != 0) {
+            throw RpcException(
+                status.stderr.ifBlank { "当前目录不是 Git 仓库，或远端没有安装 git" },
+            )
+        }
+        val worktree = runRemoteCommand(
+            command = listOf(
+                "git", "-C", normalizedCwd, "diff", "--no-ext-diff",
+                "--unified=80", "--",
+            ),
+        )
+        val staged = runRemoteCommand(
+            command = listOf(
+                "git", "-C", normalizedCwd, "diff", "--cached", "--no-ext-diff",
+                "--unified=80", "--",
+            ),
+        )
+        if (worktree.exitCode != 0 || staged.exitCode != 0) {
+            throw RpcException(
+                listOf(worktree.stderr, staged.stderr)
+                    .firstOrNull(String::isNotBlank)
+                    ?: "无法读取 Git 变更",
+            )
+        }
+        val changes = buildRemoteChanges(
+            cwd = normalizedCwd,
+            statusOutput = status.stdout,
+            worktreeDiff = worktree.stdout,
+            stagedDiff = staged.stdout,
+        )
+        val branchResult = runRemoteCommand(
+            command = listOf(
+                "git", "-C", normalizedCwd, "branch", "--all",
+                "--format=%(refname:short)",
+            ),
+        )
+        val branches = branchResult.stdout.lineSequence()
+            .map(String::trim)
+            .filter { it.isNotBlank() && it != changes.branch && !it.contains("->") }
+            .distinct()
+            .sortedBy { it.lowercase() }
+            .toList()
+        val defaultBaseBranch = listOf("origin/main", "origin/master", "main", "master")
+            .firstOrNull { it in branches }
+            ?: branches.firstOrNull { it.startsWith("origin/") }
+        return changes.copy(
+            branches = branches,
+            defaultBaseBranch = defaultBaseBranch,
+        )
+    }
+
+    suspend fun stageGitPath(cwd: String, path: String) {
+        runGitAction(cwd, listOf("git", "-C", cwd, "add", "--", path))
+    }
+
+    suspend fun unstageGitPath(cwd: String, path: String) {
+        runGitAction(cwd, listOf("git", "-C", cwd, "restore", "--staged", "--", path))
+    }
+
+    suspend fun stageAllGitChanges(cwd: String) {
+        runGitAction(cwd, listOf("git", "-C", cwd, "add", "-A"))
+    }
+
+    suspend fun revertGitPath(cwd: String, path: String, untracked: Boolean) {
+        if (untracked) {
+            runGitAction(cwd, listOf("git", "-C", cwd, "clean", "-f", "--", path))
+            return
+        }
+        val restore = runGitCommand(
+            listOf("git", "-C", cwd, "restore", "--source=HEAD", "--staged", "--worktree", "--", path),
+        )
+        if (restore.exitCode == 0) return
+        runGitCommand(listOf("git", "-C", cwd, "restore", "--staged", "--", path))
+        val checkout = runGitCommand(listOf("git", "-C", cwd, "checkout", "--", path))
+        if (checkout.exitCode != 0) {
+            throw RpcException(
+                checkout.stderr.ifBlank { restore.stderr }.ifBlank { "无法撤销文件变更" },
+            )
+        }
+        runGitCommand(listOf("git", "-C", cwd, "clean", "-f", "--", path))
+    }
+
+    suspend fun commitGitChanges(cwd: String, message: String): String {
+        val result = runGitCommand(listOf("git", "-C", cwd, "commit", "-m", message.trim()))
+        if (result.exitCode != 0) {
+            throw RpcException(
+                result.stderr.ifBlank { result.stdout }.ifBlank { "Git 提交失败" },
+            )
+        }
+        return result.stdout.trim()
+    }
+
+    private suspend fun runGitAction(cwd: String, command: List<String>) {
+        val result = runGitCommand(command)
+        if (result.exitCode != 0) {
+            throw RpcException(
+                result.stderr.ifBlank { result.stdout }.ifBlank { "Git 操作失败" },
+            )
+        }
+    }
+
+    private suspend fun runGitCommand(command: List<String>): RemoteCommandResult =
+        runRemoteCommand(command)
+
+    private suspend fun runRemoteCommand(command: List<String>): RemoteCommandResult {
+        val result = request(
+            "command/exec",
+            buildJsonObject {
+                put("command", buildJsonArray { command.forEach { add(JsonPrimitive(it)) } })
+                put("timeoutMs", 60_000)
+            },
+        )
+        return RemoteCommandResult(
+            exitCode = result["exitCode"]?.jsonPrimitive?.longOrNull?.toInt() ?: -1,
+            stdout = result.string("stdout").orEmpty(),
+            stderr = result.string("stderr").orEmpty(),
+        )
+    }
+
+    suspend fun runTerminalSession(
+        processId: String,
+        cwd: String,
+        command: List<String>,
+        cols: Int,
+        rows: Int,
+    ): RemoteCommandResult {
+        val result = request(
+            "command/exec",
+            buildJsonObject {
+                put("processId", processId)
+                put("command", buildJsonArray { command.forEach { add(JsonPrimitive(it)) } })
+                if (cwd.isNotBlank()) put("cwd", cwd)
+                put("tty", true)
+                put("streamStdin", true)
+                put("streamStdoutStderr", true)
+                put("disableTimeout", true)
+                put("outputBytesCap", 2_000_000)
+                put(
+                    "size",
+                    buildJsonObject {
+                        put("cols", cols.coerceIn(20, 300))
+                        put("rows", rows.coerceIn(8, 200))
+                    },
+                )
+            },
+        )
+        return RemoteCommandResult(
+            exitCode = result["exitCode"]?.jsonPrimitive?.longOrNull?.toInt() ?: -1,
+            stdout = result.string("stdout").orEmpty(),
+            stderr = result.string("stderr").orEmpty(),
+        )
+    }
+
+    suspend fun writeTerminalInput(processId: String, bytes: ByteArray, closeStdin: Boolean = false) {
+        if (bytes.isEmpty() && !closeStdin) return
+        request(
+            "command/exec/write",
+            buildJsonObject {
+                put("processId", processId)
+                if (bytes.isNotEmpty()) {
+                    put("deltaBase64", Base64.getEncoder().encodeToString(bytes))
+                }
+                if (closeStdin) put("closeStdin", true)
+            },
+        )
+    }
+
+    suspend fun resizeTerminalSession(processId: String, cols: Int, rows: Int) {
+        request(
+            "command/exec/resize",
+            buildJsonObject {
+                put("processId", processId)
+                put(
+                    "size",
+                    buildJsonObject {
+                        put("cols", cols.coerceIn(20, 300))
+                        put("rows", rows.coerceIn(8, 200))
+                    },
+                )
+            },
+        )
+    }
+
+    suspend fun terminateTerminalSession(processId: String) {
+        request(
+            "command/exec/terminate",
+            buildJsonObject { put("processId", processId) },
+        )
     }
 
     suspend fun readAccount(): RemoteAccount {
@@ -408,7 +712,7 @@ class CodexRpcClient(
         do {
             val result = request("mcpServerStatus/list", buildJsonObject {
                 put("limit", MCP_STATUS_PAGE_SIZE)
-                put("detail", "toolsAndAuthOnly")
+                put("detail", "full")
                 threadId?.let { put("threadId", it) }
                 cursor?.let { put("cursor", it) }
             })
@@ -430,6 +734,47 @@ class CodexRpcClient(
             ?: throw RpcException("mcpServer/oauth/login did not return authorizationUrl")
     }
 
+    suspend fun readMcpResource(
+        server: String,
+        uri: String,
+        threadId: String?,
+    ): RemoteMcpResourceContent {
+        val result = request(
+            "mcpServer/resource/read",
+            buildJsonObject {
+                put("server", server)
+                put("uri", uri)
+                threadId?.let { put("threadId", it) }
+            },
+        )
+        val content = result.array("contents").firstOrNull()?.asObject()
+            ?: throw RpcException("MCP 资源没有返回内容")
+        return RemoteMcpResourceContent(
+            uri = content.string("uri") ?: uri,
+            mimeType = content.string("mimeType"),
+            text = content.string("text"),
+            blobBase64 = content.string("blob"),
+        )
+    }
+
+    suspend fun callMcpTool(
+        server: String,
+        tool: String,
+        arguments: JsonObject,
+        threadId: String,
+    ): String {
+        val result = request(
+            "mcpServer/tool/call",
+            buildJsonObject {
+                put("server", server)
+                put("tool", tool)
+                put("threadId", threadId)
+                put("arguments", arguments)
+            },
+        )
+        return result.toString()
+    }
+
     suspend fun reloadMcpServers() {
         request("config/mcpServer/reload")
     }
@@ -439,7 +784,7 @@ class CodexRpcClient(
             "config/read",
             buildJsonObject {
                 if (!cwd.isNullOrBlank()) put("cwd", cwd)
-                put("includeLayers", false)
+                put("includeLayers", true)
             },
         )
         val config = result.obj("config") ?: throw RpcException("config/read 未返回 config")
@@ -450,6 +795,7 @@ class CodexRpcClient(
                 put(name, item?.boolean("enabled") ?: true)
             }
         }
+        val mcpServerConfigs = parseUserMcpServerConfigs(result)
         val plugins = buildMap {
             config.obj("plugins")?.forEach { (id, element) ->
                 val item = element as? JsonObject
@@ -464,6 +810,7 @@ class CodexRpcClient(
             webSearch = webSearch,
             memories = config.obj("features")?.boolean("memories") ?: false,
             mcpServers = mcpServers,
+            mcpServerConfigs = mcpServerConfigs,
             plugins = plugins,
             projectCount = config.obj("projects")?.size ?: 0,
         )
@@ -859,6 +1206,20 @@ class CodexRpcClient(
                     params.string("delta").orEmpty(),
                 ),
             )
+            "command/exec/outputDelta" -> {
+                val processId = params.string("processId") ?: return
+                val bytes = params.string("deltaBase64")
+                    ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                    ?: ByteArray(0)
+                _events.emit(
+                    AppServerEvent.TerminalOutput(
+                        processId = processId,
+                        text = bytes.toString(Charsets.UTF_8),
+                        stream = params.string("stream").orEmpty(),
+                        capReached = params.boolean("capReached"),
+                    ),
+                )
+            }
             "turn/diff/updated" -> Unit
             "turn/started" -> _events.emit(
                 AppServerEvent.TurnRunning(
@@ -1274,13 +1635,15 @@ class CodexRpcClient(
                     put("url", attachment.dataUrl)
                 })
             }
-            mentions.distinctBy { "${it.kind}:${it.path}" }.forEach { mention ->
+            mentions.filter { it.kind != ComposerMentionKind.FILE }
+                .distinctBy { "${it.kind}:${it.path}" }
+                .forEach { mention ->
                 add(buildJsonObject {
                     put("type", if (mention.kind == ComposerMentionKind.SKILL) "skill" else "mention")
                     put("name", mention.name)
                     put("path", mention.path)
                 })
-            }
+                }
         }
 
         private fun collaborationModeParam(
@@ -1365,6 +1728,26 @@ class CodexRpcClient(
             )
         }
 
+        internal fun parseUserMcpServerConfigs(
+            result: JsonObject,
+        ): Map<String, RemoteMcpServerConfig> {
+            val layers = result.array("layers")
+            val userConfig = if (layers.isNotEmpty()) {
+                layers.asSequence()
+                    .mapNotNull(JsonElement::asObject)
+                    .firstOrNull { layer -> layer.obj("name")?.string("type") == "user" }
+                    ?.obj("config")
+            } else {
+                result.obj("config")
+            }
+            return buildMap {
+                userConfig?.obj("mcp_servers")?.forEach { (name, element) ->
+                    val item = element as? JsonObject ?: return@forEach
+                    put(name, RemoteMcpServerConfig.fromJson(name, item))
+                }
+            }
+        }
+
         internal fun parseThreadGoal(element: JsonElement): ThreadGoal? {
             val goal = element.asObject() ?: return null
             val threadId = goal.string("threadId") ?: return null
@@ -1385,11 +1768,45 @@ class CodexRpcClient(
         internal fun parseMcpServerStatus(element: JsonElement): RemoteMcpServerStatus? {
             val status = element.asObject() ?: return null
             val name = status.string("name") ?: return null
+            val tools = status.obj("tools")?.entries?.mapNotNull { (key, value) ->
+                val tool = value.asObject() ?: return@mapNotNull null
+                RemoteMcpTool(
+                    name = tool.string("name") ?: key,
+                    title = tool.string("title").orEmpty(),
+                    description = tool.string("description").orEmpty(),
+                    inputSchema = tool["inputSchema"]?.toString().orEmpty(),
+                )
+            }.orEmpty()
+            val resources = status.array("resources").mapNotNull { value ->
+                val resource = value.asObject() ?: return@mapNotNull null
+                RemoteMcpResource(
+                    name = resource.string("name") ?: return@mapNotNull null,
+                    title = resource.string("title").orEmpty(),
+                    uri = resource.string("uri") ?: return@mapNotNull null,
+                    mimeType = resource.string("mimeType"),
+                    description = resource.string("description"),
+                )
+            }
+            val templates = status.array("resourceTemplates").mapNotNull { value ->
+                val template = value.asObject() ?: return@mapNotNull null
+                RemoteMcpResourceTemplate(
+                    name = template.string("name") ?: return@mapNotNull null,
+                    title = template.string("title").orEmpty(),
+                    uriTemplate = template.string("uriTemplate") ?: return@mapNotNull null,
+                    mimeType = template.string("mimeType"),
+                )
+            }
+            val serverInfo = status.obj("serverInfo")
             return RemoteMcpServerStatus(
                 name = name,
                 authStatus = status.string("authStatus").orEmpty(),
-                toolCount = status.obj("tools")?.size ?: 0,
-                resourceCount = status.array("resources").size + status.array("resourceTemplates").size,
+                toolCount = tools.size,
+                resourceCount = resources.size + templates.size,
+                tools = tools,
+                resources = resources,
+                resourceTemplates = templates,
+                serverTitle = serverInfo?.string("title").orEmpty(),
+                serverVersion = serverInfo?.string("version").orEmpty(),
             )
         }
 
@@ -1456,8 +1873,38 @@ class CodexRpcClient(
                 description = interfaceData?.string("shortDescription").orEmpty(),
                 marketplace = marketplace,
                 mentionPath = "plugin://$id",
+                installed = plugin.booleanOrDefault("installed", true),
                 enabled = plugin.booleanOrDefault("installed", true) &&
                     plugin.booleanOrDefault("enabled", true) && available,
+                version = plugin.string("version"),
+                availability = plugin.string("availability") ?: "AVAILABLE",
+            )
+        }
+
+        internal fun parseMarketplacePlugin(
+            element: JsonElement,
+            marketplaceName: String,
+            marketplacePath: String?,
+        ): RemotePlugin? {
+            val plugin = element.asObject() ?: return null
+            val id = plugin.string("id") ?: return null
+            val name = plugin.string("name") ?: id.substringBefore('@')
+            val interfaceData = plugin.obj("interface")
+            val availability = plugin.string("availability") ?: "AVAILABLE"
+            return RemotePlugin(
+                id = id,
+                name = name,
+                displayName = interfaceData?.string("displayName") ?: name,
+                description = interfaceData?.string("shortDescription").orEmpty(),
+                marketplace = marketplaceName,
+                mentionPath = "plugin://$id",
+                installed = plugin.booleanOrDefault("installed", false),
+                enabled = plugin.booleanOrDefault("enabled", true) &&
+                    !availability.equals("DISABLED_BY_ADMIN", ignoreCase = true),
+                version = plugin.string("version"),
+                marketplacePath = marketplacePath,
+                remoteMarketplaceName = marketplaceName.takeIf { marketplacePath == null },
+                availability = availability,
             )
         }
 

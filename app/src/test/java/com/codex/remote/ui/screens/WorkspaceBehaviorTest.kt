@@ -2,6 +2,7 @@ package com.codex.remote.ui.screens
 
 import com.codex.remote.remoteAssetCacheName
 import com.codex.remote.projectFolderNameError
+import com.codex.remote.appendTerminalOutput
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.AppFontSettings
 import com.codex.remote.domain.AppUiState
@@ -225,5 +226,17 @@ val block = "${'$'}stillRaw${'$'}"
         assertEquals(4, composerImageSampleSize(width = 4_000, height = 3_000, maxDimension = 1_536))
         assertEquals(2, composerImageSampleSize(width = 4_000, height = 3_000, maxDimension = 2_048))
         assertEquals(1, composerImageSampleSize(width = 1_000, height = 800, maxDimension = 2_048))
+    }
+
+    @Test
+    fun terminalOutputStripsAnsiAndKeepsTheLatestCharacters() {
+        assertEquals(
+            "hello\nworld",
+            stripTerminalControl("\u001B[32mhello\u001B[0m\r\nworld\u001B]0;title\u0007"),
+        )
+
+        val output = appendTerminalOutput("a".repeat(299_999), "bc")
+        assertEquals(300_000, output.length)
+        assertTrue(output.endsWith("abc"))
     }
 }

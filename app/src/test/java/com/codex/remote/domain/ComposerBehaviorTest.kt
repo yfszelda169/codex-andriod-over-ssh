@@ -35,6 +35,17 @@ class ComposerBehaviorTest {
     }
 
     @Test
+    fun atMentionTriggersRemoteFileSearch() {
+        val trigger = findComposerTrigger("Read @Main", cursor = 10)
+
+        assertEquals(ComposerTriggerKind.FILE_MENTION, trigger?.kind)
+        assertEquals("Main", trigger?.query)
+        assertEquals("@src/Main.kt", composerFileToken("src/Main.kt"))
+        assertEquals("@\"src/Main file.kt\"", composerFileToken("src/Main file.kt"))
+        assertNull(findComposerTrigger("email@example", cursor = 13))
+    }
+
+    @Test
     fun goalCommandIsAvailableBeforeAndAfterThreadCreation() {
         assertTrue(desktopSlashCommands(hasThread = false).any { it.name == "goal" })
         assertTrue(desktopSlashCommands(hasThread = true).any { it.name == "goal" })

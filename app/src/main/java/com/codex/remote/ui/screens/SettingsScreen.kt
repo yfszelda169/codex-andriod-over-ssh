@@ -3,6 +3,8 @@ package com.codex.remote.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -24,12 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
@@ -53,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +69,7 @@ import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.ConnectionStatus
 import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
+import com.codex.remote.domain.DailyTokenUsage
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.isDataSaverActive
@@ -71,6 +77,8 @@ import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,12 +96,13 @@ fun SettingsScreen(
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetDataSaverMode: (DataSaverMode) -> Unit,
     onSetSshKeepAliveSeconds: (Int) -> Unit,
+    onSetNotificationsEnabled: (Boolean) -> Unit,
     onSaveCustomDataSaverSettings: (CustomDataSaverSettings) -> Unit,
     onSetPermissionMode: (PermissionMode) -> Unit,
 ) {
-    var showFontSettings by remember { mutableStateOf(false) }
-    var showThemeSettings by remember { mutableStateOf(false) }
-    var showDataTransferSettings by remember { mutableStateOf(false) }
+    var showFontSettings by rememberSaveable { mutableStateOf(false) }
+    var showThemeSettings by rememberSaveable { mutableStateOf(false) }
+    var showDataTransferSettings by rememberSaveable { mutableStateOf(false) }
     BackHandler(
         enabled = !state.isRootPickerOpen && !showFontSettings && !showThemeSettings,
         onBack = onBack,
@@ -137,15 +146,12 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(padding),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Column(
-                Modifier.widthIn(max = 840.dp).fillMaxWidth()
-                    .padding(horizontal = CodexSpacing.pageGutter),
-            ) {
+            val twoColumn = maxWidth >= 840.dp
+            val connectionSections: @Composable ColumnScope.() -> Unit = {
                 SettingsSectionLabel("连接")
                 SettingsCard {
                     SettingsRow(
@@ -180,6 +186,25 @@ fun SettingsScreen(
                         onClick = { showDataTransferSettings = true },
                     )
                     SettingsDivider()
+                    SettingsRow(
+                        icon = { Icon(Icons.Outlined.BarChart, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "今日 Token",
+                        subtitle = todayTokenSummary(state.todayTokenUsage),
+                        onClick = null,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = { Icon(Icons.Outlined.Notifications, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "任务通知",
+                        subtitle = if (state.notificationsEnabled) {
+                            "任务完成或需要审批时通知，点击可进入对应会话"
+                        } else {
+                            "已关闭后台任务通知"
+                        },
+                        checked = state.notificationsEnabled,
+                        onCheckedChange = onSetNotificationsEnabled,
+                    )
+                    SettingsDivider()
                     SettingsSwitchRow(
                         icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
                         title = "完全访问权限",
@@ -196,6 +221,8 @@ fun SettingsScreen(
                         checked = fullAccessEnabled,
                     )
                 }
+            }
+            val remoteSections: @Composable ColumnScope.() -> Unit = {
                 SettingsSectionLabel("远端设置")
                 SettingsCard {
                     SettingsRow(
@@ -234,6 +261,31 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(CodexSpacing.xLarge))
+            }
+
+            if (twoColumn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 1120.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = CodexSpacing.pageGutter),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Column(Modifier.weight(1f)) { connectionSections() }
+                    Column(Modifier.weight(1f)) { remoteSections() }
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(
+                        Modifier.widthIn(max = 840.dp).fillMaxWidth()
+                            .padding(horizontal = CodexSpacing.pageGutter),
+                    ) {
+                        connectionSections()
+                        remoteSections()
+                    }
+                }
             }
         }
     }
@@ -291,6 +343,18 @@ private fun fontSettingsSummary(settings: AppFontSettings): String = listOf(
 ).joinToString(" · ")
 
 private fun fontPercent(scale: Float): String = "${(scale * 100).roundToInt()}%"
+
+private fun todayTokenSummary(usage: DailyTokenUsage): String = buildString {
+    append("发送 ")
+    append(tokenCountLabel(usage.inputTokens))
+    append(" · 接收 ")
+    append(tokenCountLabel(usage.outputTokens))
+    append(" · 合计 ")
+    append(tokenCountLabel(usage.totalTokens))
+}
+
+internal fun tokenCountLabel(value: Long): String =
+    NumberFormat.getIntegerInstance(Locale.CHINA).format(value.coerceAtLeast(0))
 
 @Composable
 private fun ThemeSettingsDialog(

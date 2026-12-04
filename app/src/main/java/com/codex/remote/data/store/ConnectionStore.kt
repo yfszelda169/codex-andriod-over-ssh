@@ -40,6 +40,7 @@ class ConnectionStore(
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val dataSaverModeKey = stringPreferencesKey("data_saver_mode")
     private val sshKeepAliveSecondsKey = intPreferencesKey("ssh_keep_alive_seconds")
+    private val notificationsEnabledKey = booleanPreferencesKey("notifications_enabled")
     private val customDataSaverSettingsKey = stringPreferencesKey("custom_data_saver_settings")
     private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
     private val pinnedThreadIdsKey = stringSetPreferencesKey("pinned_thread_ids")
@@ -153,6 +154,19 @@ class ConnectionStore(
                 MIN_SSH_KEEP_ALIVE_SECONDS,
                 MAX_SSH_KEEP_ALIVE_SECONDS,
             )
+        }
+    }
+
+    val notificationsEnabled: Flow<Boolean> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences -> preferences[notificationsEnabledKey] ?: true }
+
+    suspend fun saveNotificationsEnabled(enabled: Boolean) {
+        context.connectionDataStore.edit { preferences ->
+            preferences[notificationsEnabledKey] = enabled
         }
     }
 

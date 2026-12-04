@@ -15,10 +15,15 @@ import com.codex.remote.data.ssh.UnknownHostKeyException
 import com.codex.remote.data.store.ConnectionStore
 import com.codex.remote.data.store.CachedConversation
 import com.codex.remote.data.store.ConversationCacheStore
+import com.codex.remote.data.store.PendingSubmissionStore
+import com.codex.remote.data.store.TokenUsageStore
 import com.codex.remote.domain.RemoteConfigSnapshot
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.Serializable
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.AppFontSettings
@@ -34,6 +39,7 @@ import com.codex.remote.domain.ComposerMentionKind
 import com.codex.remote.domain.ComposerImageAttachment
 import com.codex.remote.domain.ComposerFileAttachment
 import com.codex.remote.domain.FailedComposerSubmission
+import com.codex.remote.domain.InboundComposerShare
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.RemoteCollaborationMode
 import com.codex.remote.domain.RemoteProject
@@ -41,8 +47,13 @@ import com.codex.remote.domain.RemoteAccount
 import com.codex.remote.domain.RemoteAsset
 import com.codex.remote.domain.RemoteAssetState
 import com.codex.remote.domain.RemoteModel
+import com.codex.remote.domain.RemoteMcpServerConfig
 import com.codex.remote.domain.RemotePathEntry
+import com.codex.remote.domain.RemotePlatform
+import com.codex.remote.domain.RemotePlugin
 import com.codex.remote.domain.RemoteServerInfo
+import com.codex.remote.domain.RemoteSkill
+import com.codex.remote.domain.RemoteTerminalState
 import com.codex.remote.domain.RemoteThread
 import com.codex.remote.domain.ReviewTargetKind
 import com.codex.remote.domain.SavedConnection
@@ -89,7 +100,10 @@ import java.security.MessageDigest
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = ConnectionStore(application)
     private val conversationCache = ConversationCacheStore(application)
+    private val pendingSubmissionStore = PendingSubmissionStore(application)
+    private val tokenUsageStore = TokenUsageStore(application)
     private val transportFactory = SshAppServerTransportFactory(application)
+    private val notifier = RemoteNotifier(application)
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     private val networkMonitor = MeteredNetworkMonitor(application) { metered ->
@@ -106,12 +120,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var accountModelsCache: AccountModelsCache? = null
     private var lastCachedTimeline: List<TimelineItem>? = null
     private var lastCacheWriteAtMs = 0L
+    private var fileSearchJob: Job? = null
+    private var changesJob: Job? = null
+    private var terminalJob: Job? = null
     private var handledInitialResume = false
     private val connectMutex = Mutex()
     private var connectJob: Job? = null
     private var connectionGeneration = 0L
+    private var appInForeground = true
+    private var pendingNotificationThreadId: String? = null
 
     init {
+        refreshTodayTokenUsage()
+        viewModelScope.launch(Dispatchers.IO) {
+            val pending = runCatching { pendingSubmissionStore.load() }.getOrNull()
+            if (pending != null) {
+                _state.update { state ->
+                    if (state.failedComposerSubmission == null) {
+                        state.copy(failedComposerSubmission = pending)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { conversationCache.prune() }
         }
@@ -157,6 +189,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.sshKeepAliveSeconds.collect { seconds ->
                 _state.update { it.copy(sshKeepAliveSeconds = seconds) }
+            }
+        }
+        viewModelScope.launch {
+            store.notificationsEnabled.collect { enabled ->
+                _state.update { it.copy(notificationsEnabled = enabled) }
             }
         }
         viewModelScope.launch {
@@ -240,10 +277,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(showSettings = true, showConnections = false, showConnectionEditor = false, editingConnection = null)
         }
         refreshPermissionProfiles()
+        refreshTodayTokenUsage()
     }
 
     fun closeSettings() = _state.update {
         it.copy(showSettings = false, showConnections = false, showConnectionEditor = false, editingConnection = null)
+    }
+
+    private fun refreshTodayTokenUsage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { tokenUsageStore.today() }
+                .onSuccess { usage ->
+                    _state.update { it.copy(todayTokenUsage = usage) }
+                }
+        }
     }
 
     fun saveFontSettings(settings: AppFontSettings) {
@@ -266,6 +313,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = seconds.coerceIn(15, 120)
         _state.update { it.copy(sshKeepAliveSeconds = normalized) }
         viewModelScope.launch { store.saveSshKeepAliveSeconds(normalized) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        _state.update { it.copy(notificationsEnabled = enabled) }
+        viewModelScope.launch { store.saveNotificationsEnabled(enabled) }
     }
 
     fun saveCustomDataSaverSettings(settings: CustomDataSaverSettings) {
@@ -331,6 +383,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             connectionMessage = friendlyError(error),
                         )
                     }
+                    tryOpenPendingNotificationThread()
                 }
         }
     }
@@ -508,6 +561,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     projects = groupThreadsByProject(restoredThreads),
                     skills = emptyList(),
                     plugins = emptyList(),
+                    fileMatches = emptyList(),
+                    fileSearchQuery = "",
+                    isFileSearchLoading = false,
+                    fileSearchError = null,
+                    terminal = RemoteTerminalState(),
+                    changes = null,
+                    changesCwd = null,
+                    isChangesLoading = false,
+                    changesError = null,
                     isComposerCatalogLoading = false,
                     composerCatalogError = null,
                     composerCatalogCwd = null,
@@ -654,6 +716,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         projects = projects,
                         skills = emptyList(),
                         plugins = emptyList(),
+                        fileMatches = emptyList(),
+                        fileSearchQuery = "",
+                        isFileSearchLoading = false,
+                        fileSearchError = null,
+                        changes = null,
+                        changesCwd = null,
+                        isChangesLoading = false,
+                        changesError = null,
                         isComposerCatalogLoading = false,
                         composerCatalogError = null,
                         composerCatalogCwd = null,
@@ -682,6 +752,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         _state.update { it.copy(selectedProjectPath = projectPath) }
                     }
                 }
+                tryOpenPendingNotificationThread()
                 if (_state.value.showOnboarding) {
                     openOnboardingRootPicker()
                 }
@@ -900,6 +971,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshThreadsJob = null
         eventJob?.cancel()
         eventJob = null
+        fileSearchJob?.cancel()
+        fileSearchJob = null
+        changesJob?.cancel()
+        changesJob = null
+        terminalJob?.cancel()
+        terminalJob = null
         rpc?.close()
         rpc = null
         _state.update {
@@ -915,6 +992,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 projects = if (clearActive) emptyList() else it.projects,
                 skills = emptyList(),
                 plugins = emptyList(),
+                fileMatches = emptyList(),
+                fileSearchQuery = "",
+                isFileSearchLoading = false,
+                fileSearchError = null,
+                terminal = RemoteTerminalState(),
+                changes = null,
+                changesCwd = null,
+                isChangesLoading = false,
+                changesError = null,
                 composerCatalogError = null,
                 composerCatalogCwd = null,
                 composerCatalogUpdatedAtMs = 0,
@@ -1327,18 +1413,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val prompt = text.trim()
         if (prompt.isEmpty() && attachments.isEmpty() && fileAttachments.isEmpty()) return
         fun restoreDraft(notice: String) {
+            val pending = FailedComposerSubmission(
+                threadId = _state.value.selectedThreadId,
+                text = text,
+                mentions = selectedMentions,
+                images = attachments,
+                files = fileAttachments,
+                asGoal = asGoal,
+            )
             _state.update {
                 it.copy(
                     notice = notice,
-                    failedComposerSubmission = FailedComposerSubmission(
-                        threadId = it.selectedThreadId,
-                        text = text,
-                        mentions = selectedMentions,
-                        images = attachments,
-                        files = fileAttachments,
-                        asGoal = asGoal,
-                    ),
+                    failedComposerSubmission = pending,
                 )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { pendingSubmissionStore.save(pending) }
             }
         }
         if (_state.value.activeConnection == null) {
@@ -1503,6 +1593,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     permissionProfile = permissionProfile,
                 ).let { started ->
                     submissionThreadId = started.id
+                    currentState.activeConnection?.id?.let { connectionId ->
+                        runCatching {
+                            tokenUsageStore.registerThread(
+                                connectionId = connectionId,
+                                threadId = started.id,
+                            )
+                        }
+                    }
                     _state.update {
                         it.copy(
                             selectedThreadId = started.id,
@@ -1579,11 +1677,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     runCatching { File(attachment.localPath).delete() }
                 }
                 _state.update { it.copy(failedComposerSubmission = null) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { pendingSubmissionStore.clear() }
+                }
                 if (steeringThreadId != null) {
                     _state.update { it.copy(notice = "已追加到当前运行中的任务") }
                 }
             }.onFailure { error ->
                 Log.w("CodexRemote", "Unable to send message", error)
+                val missingThread = error.isMissingThreadFailure() &&
+                    submissionThreadId != null &&
+                    submissionThreadId == _state.value.selectedThreadId
                 val failedSubmission = FailedComposerSubmission(
                     threadId = submissionThreadId,
                     text = text,
@@ -1592,21 +1696,72 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     files = fileAttachments,
                     asGoal = asGoal,
                 )
+                val submissionToPersist = if (missingThread) {
+                    failedSubmission.copy(threadId = null)
+                } else {
+                    failedSubmission
+                }
                 _state.update {
-                    it.copy(
-                        timeline = it.timeline.filterNot { item -> item.id == localItemId },
-                        timelineThreadId = if (it.timeline.size <= 1) null else it.timelineThreadId,
-                        isTurnRunning = if (asGoal) it.isTurnRunning else steeringThreadId != null,
-                        activeTurnId = if (asGoal || steeringThreadId != null) it.activeTurnId else null,
-                        isGoalLoading = if (asGoal) false else it.isGoalLoading,
-                        goalError = if (asGoal) friendlyGoalError(error) else it.goalError,
-                        failedComposerSubmission = failedSubmission,
-                    )
+                    if (missingThread) {
+                        val remainingThreads = it.threads.filterNot { thread -> thread.id == submissionThreadId }
+                        it.copy(
+                            threads = remainingThreads,
+                            projects = groupThreadsByProject(remainingThreads),
+                            selectedThreadId = null,
+                            timelineThreadId = null,
+                            threadGoal = null,
+                            isGoalLoading = false,
+                            goalError = null,
+                            threadTokenUsage = null,
+                            timeline = emptyList(),
+                            olderHistoryCursor = null,
+                            hasOlderHistory = false,
+                            isOlderHistoryLoading = false,
+                            olderHistoryError = null,
+                            consumedHistoryCursors = emptySet(),
+                            isTurnRunning = false,
+                            activeTurnId = null,
+                            reviewThreadId = null,
+                            pendingApproval = null,
+                            failedComposerSubmission = submissionToPersist,
+                        )
+                    } else {
+                        it.copy(
+                            timeline = it.timeline.filterNot { item -> item.id == localItemId },
+                            timelineThreadId = if (it.timeline.size <= 1) null else it.timelineThreadId,
+                            isTurnRunning = if (asGoal) it.isTurnRunning else steeringThreadId != null,
+                            activeTurnId = if (asGoal || steeringThreadId != null) it.activeTurnId else null,
+                            isGoalLoading = if (asGoal) false else it.isGoalLoading,
+                            goalError = if (asGoal) friendlyGoalError(error) else it.goalError,
+                            failedComposerSubmission = submissionToPersist,
+                        )
+                    }
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { pendingSubmissionStore.save(submissionToPersist) }
+                    if (missingThread) {
+                        val connectionId = currentState.activeConnection?.id
+                        val staleThreadId = submissionThreadId
+                        if (connectionId != null && staleThreadId != null) {
+                            runCatching { conversationCache.delete(connectionId, staleThreadId) }
+                            runCatching {
+                                conversationCache.saveSelection(
+                                    connectionId = connectionId,
+                                    threadId = null,
+                                    projectPath = _state.value.selectedProjectPath,
+                                )
+                            }
+                        }
+                    }
                 }
                 if (!asGoal && steeringThreadId == null) {
                     ConnectionKeepAliveService.setTurnActive(getApplication(), active = false)
                 }
-                if (error.isConnectionFailure()) {
+                if (missingThread) {
+                    _state.update {
+                        it.copy(notice = "远端会话已不存在，已切换到新任务；原内容已保留")
+                    }
+                } else if (error.isConnectionFailure()) {
                     markConnectionLost(error)
                 } else if (asGoal) {
                     _state.update {
@@ -1621,6 +1776,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearFailedComposerSubmission() = _state.update {
         it.copy(failedComposerSubmission = null)
+    }
+
+    fun discardPendingComposerSubmission() {
+        _state.update {
+            it.copy(
+                failedComposerSubmission = null,
+                notice = "已丢弃待重试的消息",
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { pendingSubmissionStore.clear() }
+        }
     }
 
     fun renameThread(thread: RemoteThread, name: String) {
@@ -1968,6 +2135,317 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearMcpAuthorizationUrl() = _state.update { it.copy(mcpAuthorizationUrl = null) }
+
+    fun loadPluginCatalog(forceRefetch: Boolean = true) {
+        val client = rpc ?: return
+        val cwds = pluginCwds()
+        viewModelScope.launch {
+            _state.update { it.copy(isPluginCatalogLoading = true, pluginCatalogError = null) }
+            runCatching { client.listMarketplacePlugins(cwds, forceRefetch) }
+                .onSuccess { catalog ->
+                    _state.update {
+                        it.copy(
+                            marketplacePlugins = catalog,
+                            isPluginCatalogLoading = false,
+                            pluginCatalogError = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isPluginCatalogLoading = false,
+                            pluginCatalogError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun installPlugin(plugin: RemotePlugin) {
+        val client = rpc ?: return
+        val cwds = pluginCwds()
+        viewModelScope.launch {
+            _state.update { it.copy(isPluginActionRunning = true, pluginCatalogError = null) }
+            runCatching {
+                client.installPlugin(plugin)
+                client.listInstalledPlugins(cwds) to client.listMarketplacePlugins(cwds, true)
+            }.onSuccess { (installed, catalog) ->
+                _state.update {
+                    it.copy(
+                        plugins = installed,
+                        marketplacePlugins = catalog,
+                        isPluginActionRunning = false,
+                        notice = "已安装 ${plugin.displayName}",
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        isPluginActionRunning = false,
+                        pluginCatalogError = friendlyError(error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun uninstallPlugin(plugin: RemotePlugin) {
+        val client = rpc ?: return
+        val cwds = pluginCwds()
+        viewModelScope.launch {
+            _state.update { it.copy(isPluginActionRunning = true, pluginCatalogError = null) }
+            runCatching {
+                client.uninstallPlugin(plugin.id)
+                client.listInstalledPlugins(cwds) to client.listMarketplacePlugins(cwds, true)
+            }.onSuccess { (installed, catalog) ->
+                _state.update {
+                    it.copy(
+                        plugins = installed,
+                        marketplacePlugins = catalog,
+                        isPluginActionRunning = false,
+                        notice = "已卸载 ${plugin.displayName}",
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        isPluginActionRunning = false,
+                        pluginCatalogError = friendlyError(error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun setSkillEnabled(skill: RemoteSkill, enabled: Boolean) {
+        val client = rpc ?: return
+        viewModelScope.launch {
+            runCatching { client.setSkillEnabled(skill, enabled) }
+                .onSuccess { effective ->
+                    _state.update { state ->
+                        state.copy(
+                            skills = state.skills.map { item ->
+                                if (item.name == skill.name && item.path == skill.path) {
+                                    item.copy(enabled = effective)
+                                } else {
+                                    item
+                                }
+                            },
+                            notice = "${skill.displayName} 已${if (effective) "启用" else "停用"}",
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(notice = friendlyError(error)) }
+                }
+        }
+    }
+
+    private fun pluginCwds(): List<String> = listOfNotNull(
+        _state.value.threads.firstOrNull { it.id == _state.value.selectedThreadId }?.cwd,
+        _state.value.selectedProjectPath,
+        _state.value.projectRoot,
+    ).filter(String::isNotBlank).distinct()
+
+    fun readMcpResource(server: String, uri: String) {
+        val client = rpc ?: return
+        val threadId = _state.value.selectedThreadId
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isMcpResourceLoading = true,
+                    mcpResourceError = null,
+                    mcpResourceContent = null,
+                )
+            }
+            runCatching { client.readMcpResource(server, uri, threadId) }
+                .onSuccess { content ->
+                    _state.update {
+                        it.copy(
+                            isMcpResourceLoading = false,
+                            mcpResourceError = null,
+                            mcpResourceContent = content,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isMcpResourceLoading = false,
+                            mcpResourceError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun callMcpTool(server: String, tool: String, argumentsText: String) {
+        val client = rpc ?: return
+        val threadId = _state.value.selectedThreadId
+        if (threadId.isNullOrBlank()) {
+            _state.update { it.copy(mcpToolError = "请先打开一个会话再调用 MCP 工具") }
+            return
+        }
+        val arguments = runCatching {
+            Json.parseToJsonElement(argumentsText.ifBlank { "{}" }).jsonObject
+        }.getOrElse { error ->
+            _state.update {
+                it.copy(mcpToolError = "参数必须是 JSON 对象：${error.message.orEmpty()}")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isMcpToolCalling = true,
+                    mcpToolError = null,
+                    mcpToolResult = null,
+                )
+            }
+            runCatching { client.callMcpTool(server, tool, arguments, threadId) }
+                .onSuccess { result ->
+                    _state.update {
+                        it.copy(
+                            isMcpToolCalling = false,
+                            mcpToolError = null,
+                            mcpToolResult = result,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isMcpToolCalling = false,
+                            mcpToolError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearMcpResult() = _state.update {
+        it.copy(
+            mcpResourceContent = null,
+            mcpResourceError = null,
+            mcpToolResult = null,
+            mcpToolError = null,
+        )
+    }
+
+    fun startTerminal() {
+        val client = rpc ?: return
+        val snapshot = _state.value
+        if (snapshot.terminal.isRunning) return
+        val cwd = snapshot.threads.firstOrNull { it.id == snapshot.selectedThreadId }?.cwd
+            ?: snapshot.selectedProjectPath
+            ?: snapshot.projectRoot
+        if (cwd.isBlank()) {
+            _state.update {
+                it.copy(terminal = it.terminal.copy(error = "当前没有可用的工作目录"))
+            }
+            return
+        }
+        val processId = "terminal-${UUID.randomUUID()}"
+        val command = when (snapshot.activeConnection?.platform) {
+            RemotePlatform.WINDOWS -> listOf("powershell.exe", "-NoLogo", "-NoProfile")
+            else -> listOf("/bin/sh")
+        }
+        terminalJob?.cancel()
+        _state.update {
+            it.copy(
+                terminal = RemoteTerminalState(
+                    processId = processId,
+                    cwd = cwd,
+                    isRunning = true,
+                ),
+            )
+        }
+        terminalJob = viewModelScope.launch {
+            runCatching {
+                client.runTerminalSession(
+                    processId = processId,
+                    cwd = cwd,
+                    command = command,
+                    cols = 100,
+                    rows = 30,
+                )
+            }.onSuccess { result ->
+                _state.update { state ->
+                    if (state.terminal.processId != processId) {
+                        state
+                    } else {
+                        val finalOutput = buildString {
+                            append(result.stdout)
+                            append(result.stderr)
+                        }
+                        state.copy(
+                            terminal = state.terminal.copy(
+                                output = appendTerminalOutput(state.terminal.output, finalOutput),
+                                isRunning = false,
+                                exitCode = result.exitCode,
+                            ),
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                _state.update { state ->
+                    if (state.terminal.processId != processId) {
+                        state
+                    } else {
+                        state.copy(
+                            terminal = state.terminal.copy(
+                                isRunning = false,
+                                error = friendlyError(error),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun sendTerminalInput(text: String) {
+        val client = rpc ?: return
+        val processId = _state.value.terminal.processId ?: return
+        if (!_state.value.terminal.isRunning) return
+        viewModelScope.launch {
+            runCatching {
+                client.writeTerminalInput(processId, text.toByteArray(Charsets.UTF_8))
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(terminal = it.terminal.copy(error = friendlyError(error)))
+                }
+            }
+        }
+    }
+
+    fun resizeTerminal(cols: Int, rows: Int) {
+        val client = rpc ?: return
+        val snapshot = _state.value
+        val processId = snapshot.terminal.processId ?: return
+        if (!snapshot.terminal.isRunning) return
+        viewModelScope.launch {
+            runCatching { client.resizeTerminalSession(processId, cols, rows) }
+        }
+    }
+
+    fun stopTerminal() {
+        val client = rpc ?: return
+        val processId = _state.value.terminal.processId ?: return
+        terminalJob?.cancel()
+        terminalJob = null
+        _state.update {
+            it.copy(terminal = it.terminal.copy(isRunning = false))
+        }
+        viewModelScope.launch {
+            runCatching { client.terminateTerminalSession(processId) }
+        }
+    }
+
+    fun clearTerminalOutput() {
+        _state.update { it.copy(terminal = it.terminal.copy(output = "")) }
+    }
 
     fun submitFeedback(classification: String, reason: String) {
         val client = rpc ?: return
@@ -2672,6 +3150,58 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 
+    fun acceptInboundShare(text: String, uris: List<String>) {
+        val normalizedUris = uris.filter(String::isNotBlank).distinct()
+        if (text.isBlank() && normalizedUris.isEmpty()) return
+        _state.update { state ->
+            val hasConnection = state.activeConnection != null
+            state.copy(
+                inboundComposerShare = InboundComposerShare(
+                    text = text.trim(),
+                    uris = normalizedUris,
+                ),
+                showConnections = if (hasConnection) false else state.showConnections,
+                showSettings = if (hasConnection) false else state.showSettings,
+                showRemoteSettings = if (hasConnection) false else state.showRemoteSettings,
+                showOnboarding = if (hasConnection) false else state.showOnboarding,
+            )
+        }
+    }
+
+    fun consumeInboundShare(id: String) {
+        _state.update { state ->
+            if (state.inboundComposerShare?.id == id) {
+                state.copy(inboundComposerShare = null)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun openThreadFromNotification(threadId: String) {
+        if (threadId.isBlank()) return
+        pendingNotificationThreadId = threadId
+        notifier.clearThread(threadId)
+        _state.update {
+            it.copy(
+                showConnections = false,
+                showSettings = false,
+                showRemoteSettings = false,
+                showOnboarding = false,
+            )
+        }
+        tryOpenPendingNotificationThread()
+    }
+
+    private fun tryOpenPendingNotificationThread() {
+        val threadId = pendingNotificationThreadId ?: return
+        if (rpc == null) return
+        val thread = _state.value.threads.firstOrNull { it.id == threadId } ?: return
+        pendingNotificationThreadId = null
+        if (_state.value.selectedThreadId == threadId) return
+        selectThread(thread)
+    }
+
     fun requestRemoteAsset(remotePath: String, asImage: Boolean) {
         val normalized = remotePath.trim()
         if (normalized.isBlank()) return
@@ -2804,6 +3334,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     is AppServerEvent.OutputDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)
                     is AppServerEvent.TurnRunning -> {
                         if (!_state.value.acceptsThreadEvent(event.threadId)) return@collect
+                        val wasRunning = _state.value.isTurnRunning
                         ConnectionKeepAliveService.setTurnActive(getApplication(), event.running)
                         if (event.running) {
                             if (activeTurnStartedAtMs == null) {
@@ -2848,14 +3379,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (!event.running) {
                             activeTurnStartedAtMs = null
                             activeTurnUserItemId = null
+                            val state = _state.value
+                            if (wasRunning && !appInForeground && state.notificationsEnabled) {
+                                val threadTitle = state.threads
+                                    .firstOrNull { it.id == event.threadId }
+                                    ?.title
+                                    ?: state.timeline
+                                        .lastOrNull { it.kind == TimelineKind.USER }
+                                        ?.body
+                                        ?.lineSequence()
+                                        ?.firstOrNull()
+                                        .orEmpty()
+                                val summary = state.timeline
+                                    .lastOrNull { it.kind == TimelineKind.AGENT }
+                                    ?.body
+                                    .orEmpty()
+                                val notificationThreadId = event.threadId
+                                    ?.takeIf { id -> state.threads.any { it.id == id } }
+                                    ?: state.selectedThreadId
+                                notificationThreadId?.let { threadId ->
+                                    notifier.notifyTurnComplete(
+                                        threadId = threadId,
+                                        threadTitle = state.threads
+                                            .firstOrNull { it.id == threadId }
+                                            ?.title
+                                            ?: threadTitle.orEmpty(),
+                                        summary = summary,
+                                    )
+                                }
+                            }
                             refreshThreads()
                             viewModelScope.launch(Dispatchers.IO) {
                                 runCatching { persistCurrentConversation() }
                             }
                         }
                     }
-                    is AppServerEvent.Approval -> _state.update { state ->
-                        if (state.acceptsThreadEvent(event.threadId)) state.copy(pendingApproval = event.request) else state
+                    is AppServerEvent.Approval -> {
+                        val accepted = _state.value.acceptsThreadEvent(event.threadId)
+                        if (accepted) {
+                            _state.update { state -> state.copy(pendingApproval = event.request) }
+                            val state = _state.value
+                            if (!appInForeground && state.notificationsEnabled) {
+                                val threadTitle = state.threads
+                                    .firstOrNull { it.id == event.threadId }
+                                    ?.title
+                                    .orEmpty()
+                                event.threadId?.let { threadId ->
+                                    notifier.notifyApprovalRequired(
+                                        threadId = threadId,
+                                        threadTitle = threadTitle,
+                                        detail = listOf(event.request.title, event.request.detail)
+                                            .filterNotNull()
+                                            .filter(String::isNotBlank)
+                                            .joinToString("\n"),
+                                    )
+                                }
+                            }
+                        }
                     }
                     AppServerEvent.AccountChanged -> refreshRemoteAccount()
                     AppServerEvent.ThreadsChanged -> refreshThreads()
@@ -2880,11 +3460,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    is AppServerEvent.TokenUsageUpdated -> _state.update { state ->
-                        if (state.selectedThreadId == event.threadId) {
-                            state.copy(threadTokenUsage = event.usage)
-                        } else {
-                            state
+                    is AppServerEvent.TokenUsageUpdated -> {
+                        val connectionId = _state.value.activeConnection?.id
+                        val todayUsage = connectionId?.let { id ->
+                            runCatching {
+                                tokenUsageStore.record(
+                                    connectionId = id,
+                                    threadId = event.threadId,
+                                    usage = event.usage,
+                                )
+                            }.getOrNull()
+                        }
+                        _state.update { state ->
+                            state.copy(
+                                threadTokenUsage = if (state.selectedThreadId == event.threadId) {
+                                    event.usage
+                                } else {
+                                    state.threadTokenUsage
+                                },
+                                todayTokenUsage = todayUsage ?: state.todayTokenUsage,
+                            )
                         }
                     }
                     is AppServerEvent.RateLimitsUpdated -> _state.update {
@@ -2914,6 +3509,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                         if (event.success) reloadMcpServers()
+                    }
+                    is AppServerEvent.TerminalOutput -> _state.update { state ->
+                        if (state.terminal.processId != event.processId) {
+                            state
+                        } else {
+                            state.copy(
+                                terminal = state.terminal.copy(
+                                    output = appendTerminalOutput(state.terminal.output, event.text),
+                                ),
+                            )
+                        }
                     }
                     is AppServerEvent.ThreadSettingsUpdated -> _state.update { state ->
                         if (state.selectedThreadId != event.threadId) return@update state
@@ -3171,6 +3777,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             threads
                         }
+                        val remoteIdle = mergedThreads
+                            .firstOrNull { it.id == selectedThreadId }
+                            ?.status
+                            ?.contains("idle", ignoreCase = true) == true &&
+                            state.pendingApproval == null
                         state.copy(
                             threads = mergedThreads,
                             projects = groupThreadsByProject(mergedThreads).let { grouped ->
@@ -3184,6 +3795,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             isGoalLoading = if (selectedThreadId == null) false else state.isGoalLoading,
                             goalError = if (selectedThreadId == null) null else state.goalError,
                             threadTokenUsage = if (selectedThreadId == null) null else state.threadTokenUsage,
+                            isTurnRunning = if (remoteIdle) false else state.isTurnRunning,
+                            activeTurnId = if (remoteIdle) null else state.activeTurnId,
+                            pendingApproval = if (remoteIdle) null else state.pendingApproval,
+                            reviewThreadId = if (remoteIdle) null else state.reviewThreadId,
                             timeline = if (selectedThreadId == null && state.selectedThreadId != null) {
                                 emptyList()
                             } else {
@@ -3238,6 +3853,240 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshComposerCatalog()
     }
 
+    fun searchRemoteFiles(query: String) {
+        val normalizedQuery = query.trim()
+        val client = rpc
+        val cwd = _state.value.composerCatalogCwdForRequest()
+        fileSearchJob?.cancel()
+        if (normalizedQuery.isBlank() || cwd.isBlank() || client == null) {
+            _state.update {
+                it.copy(
+                    fileMatches = emptyList(),
+                    fileSearchQuery = normalizedQuery,
+                    isFileSearchLoading = false,
+                    fileSearchError = null,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                fileSearchQuery = normalizedQuery,
+                isFileSearchLoading = true,
+                fileSearchError = null,
+            )
+        }
+        fileSearchJob = viewModelScope.launch {
+            try {
+                val matches = withTimeout(15_000) {
+                    client.fuzzyFileSearch(cwd, normalizedQuery)
+                }
+                _state.update { state ->
+                    if (state.fileSearchQuery != normalizedQuery) {
+                        state
+                    } else {
+                        state.copy(
+                            fileMatches = matches,
+                            isFileSearchLoading = false,
+                            fileSearchError = null,
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { state ->
+                    if (state.fileSearchQuery != normalizedQuery) {
+                        state
+                    } else {
+                        state.copy(
+                            fileMatches = emptyList(),
+                            isFileSearchLoading = false,
+                            fileSearchError = friendlyError(error),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadChanges() {
+        val state = _state.value
+        val client = rpc
+        val cwd = state.composerCatalogCwdForRequest()
+        changesJob?.cancel()
+        if (client == null || state.selectedThreadId == null || cwd.isBlank()) {
+            _state.update {
+                it.copy(
+                    changes = null,
+                    changesCwd = cwd.takeIf(String::isNotBlank),
+                    isChangesLoading = false,
+                    changesError = "当前任务没有可读取的工作目录",
+                    isGitActionRunning = false,
+                    gitActionError = null,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                changesCwd = cwd,
+                isChangesLoading = true,
+                changesError = null,
+                gitActionError = null,
+            )
+        }
+        changesJob = viewModelScope.launch {
+            try {
+                val changes = withTimeout(30_000) { client.readRemoteChanges(cwd) }
+                _state.update { current ->
+                    if (current.changesCwd != cwd) {
+                        current
+                    } else {
+                        current.copy(
+                            changes = changes,
+                            isChangesLoading = false,
+                            changesError = null,
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    if (current.changesCwd != cwd) {
+                        current
+                    } else {
+                        current.copy(
+                            changes = null,
+                            isChangesLoading = false,
+                            changesError = friendlyError(error),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearChanges() {
+        changesJob?.cancel()
+        changesJob = null
+        _state.update {
+            it.copy(
+                changes = null,
+                changesCwd = null,
+                isChangesLoading = false,
+                changesError = null,
+                isGitActionRunning = false,
+                gitActionError = null,
+            )
+        }
+    }
+
+    fun stageChangedFile(path: String) {
+        runGitAction("已暂存 $path") { client, cwd ->
+            client.stageGitPath(cwd, path)
+        }
+    }
+
+    fun unstageChangedFile(path: String) {
+        runGitAction("已取消暂存 $path") { client, cwd ->
+            client.unstageGitPath(cwd, path)
+        }
+    }
+
+    fun stageAllChanges() {
+        runGitAction("已暂存全部变更") { client, cwd ->
+            client.stageAllGitChanges(cwd)
+        }
+    }
+
+    fun revertChangedFile(path: String, untracked: Boolean) {
+        runGitAction("已撤销 $path 的变更") { client, cwd ->
+            client.revertGitPath(cwd, path, untracked)
+        }
+    }
+
+    fun commitChanges(message: String) {
+        val commitMessage = message.trim()
+        if (commitMessage.isBlank()) {
+            _state.update { it.copy(gitActionError = "请输入提交说明") }
+            return
+        }
+        val client = rpc
+        val cwd = _state.value.changesCwd
+            ?: _state.value.composerCatalogCwdForRequest()
+        if (client == null || cwd.isBlank()) {
+            _state.update { it.copy(gitActionError = "当前任务没有可用的 Git 工作目录") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isGitActionRunning = true, gitActionError = null) }
+            runCatching { client.commitGitChanges(cwd, commitMessage) }
+                .onSuccess { output ->
+                    val summary = output.lineSequence()
+                        .map(String::trim)
+                        .firstOrNull(String::isNotBlank)
+                        ?: "Git 提交成功"
+                    _state.update {
+                        it.copy(
+                            isGitActionRunning = false,
+                            gitActionError = null,
+                            notice = summary,
+                        )
+                    }
+                    loadChanges()
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isGitActionRunning = false,
+                            gitActionError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun runGitAction(
+        successMessage: String,
+        action: suspend (CodexRpcClient, String) -> Unit,
+    ) {
+        val client = rpc
+        val cwd = _state.value.changesCwd
+            ?: _state.value.composerCatalogCwdForRequest()
+        if (client == null || cwd.isBlank()) {
+            _state.update { it.copy(gitActionError = "当前任务没有可用的 Git 工作目录") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isGitActionRunning = true, gitActionError = null) }
+            runCatching { action(client, cwd) }
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            isGitActionRunning = false,
+                            gitActionError = null,
+                            notice = successMessage,
+                        )
+                    }
+                    loadChanges()
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isGitActionRunning = false,
+                            gitActionError = friendlyError(error),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun reloadSkills() {
+        refreshComposerCatalog(forceReload = true)
+    }
+
     private fun refreshComposerCatalog(forceReload: Boolean = false) {
         val client = rpc ?: return
         val cwd = _state.value.composerCatalogCwdForRequest()
@@ -3260,6 +4109,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun saveMcpServerConfigs(
+        configs: Map<String, RemoteMcpServerConfig>,
+        onSuccess: () -> Unit = {},
+    ) {
+        val client = rpc
+        if (client == null) {
+            _state.update { it.copy(mcpConfigError = "当前未连接远端，请重新连接后再试。") }
+            return
+        }
+        val payload = buildJsonObject {
+            configs.values.sortedBy { it.name.lowercase() }.forEach { config ->
+                put(config.name, config.toJson())
+            }
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isMcpConfigSaving = true, mcpConfigError = null) }
+            runCatching {
+                client.writeRemoteConfig(listOf("mcp_servers" to payload))
+            }.onSuccess {
+                _state.update {
+                    it.copy(
+                        isMcpConfigSaving = false,
+                        mcpConfigError = null,
+                        notice = "MCP 配置已保存，正在刷新",
+                    )
+                }
+                onSuccess()
+                loadRemoteSettings()
+                if (_state.value.selectedThreadId != null) loadMcpStatus()
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        isMcpConfigSaving = false,
+                        mcpConfigError = friendlyError(error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearMcpConfigError() {
+        _state.update { it.copy(mcpConfigError = null) }
     }
 
     private fun markConnectionLost(error: Throwable) {
@@ -3292,6 +4185,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppBackgrounded() {
+        appInForeground = false
         val state = _state.value
         if (state.connectionStatus == ConnectionStatus.CONNECTED) {
             ConnectionKeepAliveService.start(getApplication())
@@ -3302,6 +4196,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
+        appInForeground = true
+        _state.value.selectedThreadId?.let(notifier::clearThread)
         if (!handledInitialResume) {
             handledInitialResume = true
             return
@@ -3567,6 +4463,16 @@ internal fun Throwable.isThreadWriterLockConflict(): Boolean {
         .any(::isThreadLockConflictMessage)
 }
 
+internal fun Throwable.isMissingThreadFailure(): Boolean =
+    generateSequence(this) { it.cause }.any { error ->
+        val message = error.message.orEmpty()
+        listOf(
+            "thread not found",
+            "conversation not found",
+            "session not found",
+        ).any { marker -> message.contains(marker, ignoreCase = true) }
+    }
+
 private data class ComposerCatalog(
     val skills: List<com.codex.remote.domain.RemoteSkill>,
     val plugins: List<com.codex.remote.domain.RemotePlugin>,
@@ -3680,6 +4586,12 @@ internal fun mergeRemoteThreads(
     val freshIds = fresh.mapTo(HashSet()) { it.id }
     return (fresh + existing.filterNot { it.id in freshIds })
         .sortedByDescending(RemoteThread::updatedAt)
+}
+
+internal fun appendTerminalOutput(existing: String, delta: String): String {
+    if (delta.isEmpty()) return existing
+    val combined = existing + delta
+    return if (combined.length > 300_000) combined.takeLast(300_000) else combined
 }
 
 internal fun projectFolderNameError(rawName: String): String? {

@@ -14,22 +14,27 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.codex.remote.data.rpc.CodexRpcClient
@@ -41,6 +46,7 @@ import com.codex.remote.domain.ComposerFileAttachment
 import com.codex.remote.domain.ComposerMention
 import com.codex.remote.domain.ConnectionStatus
 import com.codex.remote.domain.CustomDataSaverSettings
+import com.codex.remote.domain.DailyTokenUsage
 import com.codex.remote.domain.FailedComposerSubmission
 import com.codex.remote.domain.FileChangeSummary
 import com.codex.remote.domain.PermissionMode
@@ -48,6 +54,11 @@ import com.codex.remote.domain.ReasoningEffortOption
 import com.codex.remote.domain.RemoteAccount
 import com.codex.remote.domain.RemoteCollaborationMode
 import com.codex.remote.domain.RemoteModel
+import com.codex.remote.domain.RemoteChanges
+import com.codex.remote.domain.RemoteChangedFile
+import com.codex.remote.domain.RemoteMcpResource
+import com.codex.remote.domain.RemoteMcpServerStatus
+import com.codex.remote.domain.RemoteMcpTool
 import com.codex.remote.domain.RemotePlugin
 import com.codex.remote.domain.RemoteProject
 import com.codex.remote.domain.RemoteServiceTier
@@ -62,6 +73,7 @@ import com.codex.remote.domain.ThreadGoalStatus
 import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.ui.screens.WorkspaceScreen
+import com.codex.remote.ui.screens.SettingsScreen
 import com.codex.remote.ui.screens.readComposerImageAttachment
 import com.codex.remote.ui.theme.CodexRemoteTheme
 import java.io.File
@@ -74,6 +86,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +97,153 @@ import kotlin.math.abs
 class WorkspaceDeviceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun wideLayoutKeepsTheThreadListBesideTheConversation() {
+        show(mutableStateOf(baseState()))
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 600.dp.toPx() })
+
+        composeRule.onNodeWithText("Codex").assertIsDisplayed()
+        composeRule.onNodeWithText("新任务").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("打开会话").assertCountEquals(0)
+
+        val sidebar = composeRule.onNodeWithText("新任务").fetchSemanticsNode().boundsInRoot
+        val composer = composeRule.onNodeWithTag(COMPOSER_INPUT).fetchSemanticsNode().boundsInRoot
+        assertTrue(sidebar.right < composer.left)
+    }
+
+    @Test
+    fun captureReadmeWorkspaceScreens() {
+        show(mutableStateOf(readmeState()))
+
+        captureScreenshot("04-workspace-chat.png")
+        composeRule.onNodeWithContentDescription("打开会话").performClick()
+        captureScreenshot("05-workspace-drawer.png")
+    }
+
+    @Test
+    fun captureReadmeSettingsScreen() {
+        val state = readmeState().copy(
+            todayTokenUsage = DailyTokenUsage(
+                date = "2026-12-04",
+                inputTokens = 18_420,
+                outputTokens = 2_360,
+                totalTokens = 20_780,
+            ),
+        )
+        composeRule.setContent {
+            CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
+                SettingsScreen(
+                    state = state,
+                    onBack = {},
+                    onOpenConnections = {},
+                    onOpenRootPicker = {},
+                    onNavigateRootPicker = {},
+                    onChooseRoot = {},
+                    onCloseRootPicker = {},
+                    onOpenRemoteSettings = {},
+                    onSaveFontSettings = {},
+                    onSetThemeMode = {},
+                    onSetDataSaverMode = {},
+                    onSetSshKeepAliveSeconds = {},
+                    onSetNotificationsEnabled = {},
+                    onSaveCustomDataSaverSettings = {},
+                    onSetPermissionMode = {},
+                )
+            }
+        }
+
+        captureScreenshot("06-settings.png")
+    }
+
+    @Test
+    fun terminalOpensFromTheWorkspaceHeader() {
+        show(mutableStateOf(baseState()))
+
+        composeRule.onAllNodesWithContentDescription("打开终端").assertCountEquals(0)
+        composeRule.onNodeWithTag("thread-header-actions").performClick()
+        composeRule.onNodeWithText("终端").performClick()
+        composeRule.onNodeWithText("终端").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("启动终端").assertIsDisplayed()
+    }
+
+    @Test
+    fun mcpBrowserShowsToolAndResourceInventory() {
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    mcpServers = listOf(
+                        RemoteMcpServerStatus(
+                            name = "demo-mcp",
+                            authStatus = "loggedIn",
+                            toolCount = 1,
+                            resourceCount = 1,
+                            tools = listOf(
+                                RemoteMcpTool("search", "Search", "Search the server", "{}"),
+                            ),
+                            resources = listOf(
+                                RemoteMcpResource("readme", "Readme", "ui://readme", "text/html", null),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.onAllNodesWithContentDescription("打开 MCP").assertCountEquals(0)
+        composeRule.onNodeWithTag("thread-header-actions").performClick()
+        composeRule.onNodeWithText("MCP").performClick()
+        composeRule.onNodeWithText("MCP").assertIsDisplayed()
+        composeRule.onAllNodesWithText("demo-mcp")[0].assertIsDisplayed()
+        composeRule.onNodeWithText("Search").assertIsDisplayed()
+        composeRule.onNodeWithText("Readme").assertIsDisplayed()
+    }
+
+    @Test
+    fun skillsAndPluginManagerShowsInstalledAndMarketplaceEntries() {
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    skills = listOf(
+                        RemoteSkill("review", "Review", "Review changed files", "/skills/review", true, emptySet()),
+                    ),
+                    plugins = listOf(
+                        RemotePlugin(
+                            "linear@market",
+                            "linear",
+                            "Linear",
+                            "Installed plugin",
+                            "market",
+                            "plugin://linear@market",
+                            true,
+                        ),
+                    ),
+                    marketplacePlugins = listOf(
+                        RemotePlugin(
+                            "other@market",
+                            "other",
+                            "Other Plugin",
+                            "Marketplace plugin",
+                            "market",
+                            "plugin://other@market",
+                            false,
+                            installed = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.onAllNodesWithContentDescription("打开 Skills 与插件").assertCountEquals(0)
+        composeRule.onNodeWithTag("thread-header-actions").performClick()
+        composeRule.onNodeWithText("Skills 与插件").performClick()
+        composeRule.onNodeWithText("Skills 与插件").assertIsDisplayed()
+        composeRule.onNodeWithText("Review").assertIsDisplayed()
+        composeRule.onNodeWithText("插件").performClick()
+        composeRule.onNodeWithText("Linear").assertExists()
+        composeRule.onNodeWithText("Other Plugin").assertExists()
+    }
 
     @Test
     fun composerMatchesDesktopLayoutAndPlanIsCommandDriven() {
@@ -533,6 +693,38 @@ val answer = 42
         composeRule.onNodeWithText("复制给主机的话").assertIsDisplayed()
     }
 
+    @Test
+    fun changesPageShowsReadOnlyDiffAndReviewActions() {
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    changes = RemoteChanges(
+                        cwd = "/workspace/demo",
+                        branch = "main",
+                        files = listOf(
+                            RemoteChangedFile(
+                                path = "src/Main.kt",
+                                status = " M",
+                                diff = """
+                                    @@ -1 +1 @@
+                                    -old
+                                    +new
+                                """.trimIndent(),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("thread-header-actions").performClick()
+        composeRule.onNodeWithText("查看 Changes").performClick()
+        composeRule.onNodeWithText("Changes").assertIsDisplayed()
+        composeRule.onNodeWithText("src/Main.kt").performClick()
+        composeRule.onNodeWithText("new").assertIsDisplayed()
+        composeRule.onNodeWithText("开始审查").assertExists()
+    }
+
     private fun scrollTo(tag: String) {
         composeRule.onNodeWithTag(CONVERSATION_LIST).performScrollToNode(hasTestTag(tag))
         composeRule.onNodeWithTag(tag).assertIsDisplayed()
@@ -630,6 +822,26 @@ val answer = 42
             assertTrue(attachment.sizeBytes in 1 until source.length().toInt())
         } finally {
             source.delete()
+        }
+    }
+
+    private fun captureScreenshot(name: String) {
+        composeRule.waitForIdle()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.getExternalFilesDir(null), "readme-screenshots").apply {
+            mkdirs()
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        Thread.sleep(400)
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()
+            ?: composeRule.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            File(directory, name).outputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 }
@@ -798,6 +1010,64 @@ private fun baseState(
         isTurnRunning = isTurnRunning,
         activeTurnId = if (isTurnRunning) "turn-a" else null,
         isRestoringLastConnection = false,
+    )
+}
+
+private fun readmeState(): AppUiState {
+    val connection = baseState().activeConnection!!.copy(
+        name = "工作室 Mac",
+        host = "192.168.1.20",
+        username = "demo",
+    )
+    val threads = listOf(
+        thread("readme-login", "修复登录模块并发问题").copy(updatedAt = 1_796_384_400L),
+        thread("readme-readme", "整理 GitHub README").copy(updatedAt = 1_796_384_100L),
+        thread("readme-token", "增加每日 Token 统计").copy(updatedAt = 1_796_383_800L),
+        thread("readme-mcp", "MCP 工具列表优化").copy(updatedAt = 1_796_383_200L),
+    )
+    val timeline = listOf(
+        TimelineItem(
+            id = "readme-user",
+            kind = TimelineKind.USER,
+            body = "检查登录模块的并发问题，并给出最小修复方案。",
+        ),
+        TimelineItem(
+            id = "readme-reasoning",
+            kind = TimelineKind.REASONING,
+            title = "分析会话竞争",
+            body = "定位刷新会话与写入认证状态之间的竞态。",
+        ),
+        TimelineItem(
+            id = "readme-command",
+            kind = TimelineKind.COMMAND,
+            title = "读取认证与会话代码",
+            body = "sed -n '1,220p' app/src/auth/SessionRepository.kt",
+            status = "completed",
+        ),
+        TimelineItem(
+            id = "readme-agent",
+            kind = TimelineKind.AGENT,
+            body = """
+                ## 检查结果
+
+                - 会话刷新和认证状态写入缺少统一的串行化边界。
+                - 建议用一个 `Mutex` 包住刷新与写入流程，避免旧结果覆盖新状态。
+                - 已补充回归测试，覆盖重复刷新和快速切换账号的场景。
+            """.trimIndent(),
+        ),
+    )
+    return baseState(timeline = timeline, threads = threads).copy(
+        activeConnection = connection,
+        savedConnections = listOf(connection),
+        selectedThreadId = "readme-login",
+        remoteAccount = RemoteAccount("chatgpt", "demo@example.com", "plus", false),
+        remoteServer = RemoteServerInfo(
+            userAgent = "codex_cli_rs/0.164.0",
+            codexHome = "/Users/demo/.codex",
+            platformFamily = "unix",
+            platformOs = "macos",
+            codexVersion = "0.164.0",
+        ),
     )
 }
 

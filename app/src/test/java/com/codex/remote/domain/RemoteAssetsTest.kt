@@ -118,6 +118,9 @@ class RemoteAssetsTest {
     fun derivesMimeTypeAndHomeDirectory() {
         assertEquals("image/png", remoteAssetMimeType("/tmp/shot.PNG"))
         assertEquals("application/pdf", remoteAssetMimeType("/tmp/report.pdf"))
+        assertEquals("audio/wav", remoteAssetMimeType("/tmp/voice.wav"))
+        assertEquals("audio/aiff", remoteAssetMimeType("/tmp/voice.aiff"))
+        assertEquals("video/webm", remoteAssetMimeType("/tmp/demo.webm"))
         assertEquals("/Users/ericsun", remoteHomePath("/Users/ericsun/.codex"))
         assertNull(remoteHomePath("/custom/codex-home"))
     }

@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.RemoteConfigSnapshot
+import com.codex.remote.domain.RemoteMcpServerConfig
 import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
 
@@ -63,6 +64,8 @@ fun RemoteSettingsScreen(
     onReload: () -> Unit,
     onSave: (RemoteConfigSnapshot) -> Unit,
     onReloadMcp: () -> Unit,
+    onSaveMcpConfigs: (Map<String, RemoteMcpServerConfig>, () -> Unit) -> Unit,
+    onClearMcpConfigError: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -113,6 +116,8 @@ fun RemoteSettingsScreen(
                 snapshot = snapshot,
                 onSave = onSave,
                 onReloadMcp = onReloadMcp,
+                onSaveMcpConfigs = onSaveMcpConfigs,
+                onClearMcpConfigError = onClearMcpConfigError,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
@@ -125,8 +130,11 @@ private fun RemoteSettingsForm(
     snapshot: RemoteConfigSnapshot,
     onSave: (RemoteConfigSnapshot) -> Unit,
     onReloadMcp: () -> Unit,
+    onSaveMcpConfigs: (Map<String, RemoteMcpServerConfig>, () -> Unit) -> Unit,
+    onClearMcpConfigError: () -> Unit,
     modifier: Modifier,
 ) {
+    var showMcpManagement by remember { mutableStateOf(false) }
     var model by remember(snapshot.model) { mutableStateOf(snapshot.model) }
     var reasoning by remember(snapshot.reasoningEffort) { mutableStateOf(snapshot.reasoningEffort.orEmpty()) }
     var approval by remember(snapshot.approvalPolicy) { mutableStateOf(snapshot.approvalPolicy) }
@@ -149,6 +157,7 @@ private fun RemoteSettingsForm(
         webSearch = if (webSearchTouched) webSearch else snapshot.webSearch,
         memories = memories,
         mcpServers = mcpState.toMap(),
+        mcpServerConfigs = snapshot.mcpServerConfigs,
         plugins = pluginState.toMap(),
         projectCount = snapshot.projectCount,
     )
@@ -232,6 +241,12 @@ private fun RemoteSettingsForm(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    onClearMcpConfigError()
+                    showMcpManagement = true
+                },
+            ) { Text("管理") }
             TextButton(onClick = onReloadMcp) { Text("重载") }
         }
         if (mcpState.isEmpty()) {
@@ -308,6 +323,18 @@ private fun RemoteSettingsForm(
                 Text(if (changed) "保存远端设置" else "没有修改")
             }
         }
+    }
+
+    if (showMcpManagement) {
+        McpManagementDialog(
+            configs = snapshot.mcpServerConfigs,
+            runtimeServers = state.mcpServers,
+            isSaving = state.isMcpConfigSaving,
+            saveError = state.mcpConfigError,
+            onClearSaveError = onClearMcpConfigError,
+            onDismiss = { showMcpManagement = false },
+            onSave = onSaveMcpConfigs,
+        )
     }
 }
 

@@ -220,5 +220,42 @@ class CodexRpcParsingTest {
         assertEquals("thread-1", clear["threadId"]?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun managesRawUserLayerMcpConfigInsteadOfEffectiveConfig() {
+        val result = json.parseToJsonElement(
+            """
+                {
+                  "config": {
+                    "mcp_servers": {
+                      "demo": {
+                        "command": "node",
+                        "environment_id": "local",
+                        "tool_timeout_sec": null
+                      }
+                    }
+                  },
+                  "layers": [
+                    {
+                      "name": {"type": "user", "file": "/home/me/.codex/config.toml"},
+                      "config": {
+                        "mcp_servers": {
+                          "demo": {"command": "node", "args": ["server.js"]}
+                        }
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent(),
+        ).jsonObject
+
+        val configs = CodexRpcClient.parseUserMcpServerConfigs(result)
+        val written = configs.getValue("demo").toJson()
+
+        assertEquals("node", written["command"]?.jsonPrimitive?.content)
+        assertEquals("[\"server.js\"]", written["args"]?.toString())
+        assertTrue("environment_id" !in written)
+        assertTrue("tool_timeout_sec" !in written)
+    }
+
     private fun parse(source: String) = CodexRpcClient.parseTimelineItem(json.parseToJsonElement(source))
 }

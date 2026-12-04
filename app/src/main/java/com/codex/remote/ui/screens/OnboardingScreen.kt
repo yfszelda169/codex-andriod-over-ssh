@@ -1,6 +1,8 @@
 package com.codex.remote.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,11 +53,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +81,7 @@ import com.codex.remote.domain.dataSaverThreadPageSize
 import com.codex.remote.domain.validationIssues
 import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
+import kotlinx.coroutines.launch
 
 @Composable
 fun OnboardingScreen(
@@ -239,6 +244,24 @@ private fun ConnectionPage(
     onNext: () -> Unit,
 ) {
     var attempted by remember { mutableStateOf(false) }
+    var privateKeyFileName by remember { mutableStateOf<String?>(null) }
+    var privateKeyFileError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { readPrivateKeyFile(context, uri) }
+                .onSuccess { file ->
+                    onDraftChange(draft.copy(privateKey = file.text))
+                    privateKeyFileName = file.displayName
+                    privateKeyFileError = null
+                }
+                .onFailure { error ->
+                    privateKeyFileError = error.message ?: "无法读取私钥文件"
+                }
+        }
+    }
     val issues = draft.validationIssues()
     OnboardingPage(
         title = "连接电脑",
@@ -357,6 +380,29 @@ private fun ConnectionPage(
                 isError = attempted && ConnectionDraftIssue.PASSWORD in issues,
             )
         } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "私钥来源",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = { keyFilePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("从密钥文件读取")
+                }
+            }
             OutlinedTextField(
                 value = draft.privateKey,
                 onValueChange = { onDraftChange(draft.copy(privateKey = it)) },
@@ -367,6 +413,20 @@ private fun ConnectionPage(
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 isError = attempted && ConnectionDraftIssue.PRIVATE_KEY in issues,
             )
+            privateKeyFileName?.let { name ->
+                Text(
+                    "已读取：$name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            privateKeyFileError?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Spacer(Modifier.height(9.dp))
             OutlinedTextField(
                 value = draft.passphrase,

@@ -118,10 +118,17 @@ data class RemotePlugin(
     val marketplace: String,
     val mentionPath: String,
     val enabled: Boolean,
+    val installed: Boolean = true,
+    val version: String? = null,
+    val marketplacePath: String? = null,
+    val remoteMarketplaceName: String? = null,
+    val availability: String = "AVAILABLE",
 )
 
-enum class ComposerMentionKind { SKILL, PLUGIN }
+@Serializable
+enum class ComposerMentionKind { SKILL, PLUGIN, FILE }
 
+@Serializable
 data class ComposerMention(
     val kind: ComposerMentionKind,
     val name: String,
@@ -222,6 +229,7 @@ data class RemoteThreadSettingsSnapshot(
     val approvalsReviewer: String?,
 )
 
+@Serializable
 data class ComposerFileAttachment(
     val id: String = UUID.randomUUID().toString(),
     val displayName: String,
@@ -231,6 +239,7 @@ data class ComposerFileAttachment(
     val sha256: String = "",
 )
 
+@Serializable
 data class FailedComposerSubmission(
     val id: String = UUID.randomUUID().toString(),
     val threadId: String?,
@@ -241,6 +250,13 @@ data class FailedComposerSubmission(
     val asGoal: Boolean,
 )
 
+data class InboundComposerShare(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String = "",
+    val uris: List<String> = emptyList(),
+)
+
+@Serializable
 data class ComposerImageAttachment(
     val id: String = UUID.randomUUID().toString(),
     val displayName: String,
@@ -315,6 +331,49 @@ data class RemoteMcpServerStatus(
     val authStatus: String,
     val toolCount: Int,
     val resourceCount: Int,
+    val tools: List<RemoteMcpTool> = emptyList(),
+    val resources: List<RemoteMcpResource> = emptyList(),
+    val resourceTemplates: List<RemoteMcpResourceTemplate> = emptyList(),
+    val serverTitle: String = "",
+    val serverVersion: String = "",
+)
+
+data class RemoteMcpTool(
+    val name: String,
+    val title: String,
+    val description: String,
+    val inputSchema: String,
+)
+
+data class RemoteMcpResource(
+    val name: String,
+    val title: String,
+    val uri: String,
+    val mimeType: String?,
+    val description: String?,
+)
+
+data class RemoteMcpResourceTemplate(
+    val name: String,
+    val title: String,
+    val uriTemplate: String,
+    val mimeType: String?,
+)
+
+data class RemoteMcpResourceContent(
+    val uri: String,
+    val mimeType: String?,
+    val text: String?,
+    val blobBase64: String?,
+)
+
+data class RemoteTerminalState(
+    val processId: String? = null,
+    val output: String = "",
+    val isRunning: Boolean = false,
+    val cwd: String = "",
+    val error: String? = null,
+    val exitCode: Int? = null,
 )
 
 data class RateLimitWindowSnapshot(
@@ -494,6 +553,7 @@ data class AppUiState(
     val onboardingDraft: ConnectionDraft = ConnectionDraft(authType = AuthType.PRIVATE_KEY),
     val onboardingError: String? = null,
     val failedComposerSubmission: FailedComposerSubmission? = null,
+    val inboundComposerShare: InboundComposerShare? = null,
     val activeConnection: SavedConnection? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMessage: String = "",
@@ -507,6 +567,20 @@ data class AppUiState(
     val projects: List<RemoteProject> = emptyList(),
     val skills: List<RemoteSkill> = emptyList(),
     val plugins: List<RemotePlugin> = emptyList(),
+    val marketplacePlugins: List<RemotePlugin> = emptyList(),
+    val isPluginCatalogLoading: Boolean = false,
+    val pluginCatalogError: String? = null,
+    val isPluginActionRunning: Boolean = false,
+    val fileMatches: List<RemoteFileMatch> = emptyList(),
+    val fileSearchQuery: String = "",
+    val isFileSearchLoading: Boolean = false,
+    val fileSearchError: String? = null,
+    val changes: RemoteChanges? = null,
+    val changesCwd: String? = null,
+    val isChangesLoading: Boolean = false,
+    val changesError: String? = null,
+    val isGitActionRunning: Boolean = false,
+    val gitActionError: String? = null,
     val remoteDirectoryPath: String? = null,
     val remoteDirectoryEntries: List<RemotePathEntry> = emptyList(),
     val isRemoteDirectoryLoading: Boolean = false,
@@ -551,12 +625,22 @@ data class AppUiState(
     val mcpServers: List<RemoteMcpServerStatus> = emptyList(),
     val isMcpStatusLoading: Boolean = false,
     val mcpStatusError: String? = null,
+    val isMcpConfigSaving: Boolean = false,
+    val mcpConfigError: String? = null,
+    val mcpResourceContent: RemoteMcpResourceContent? = null,
+    val isMcpResourceLoading: Boolean = false,
+    val mcpResourceError: String? = null,
+    val mcpToolResult: String? = null,
+    val isMcpToolCalling: Boolean = false,
+    val mcpToolError: String? = null,
     val isMcpLoginStarting: Boolean = false,
     val mcpAuthorizationUrl: String? = null,
+    val terminal: RemoteTerminalState = RemoteTerminalState(),
     val isFeedbackSubmitting: Boolean = false,
     val feedbackError: String? = null,
     val rateLimits: RemoteRateLimits? = null,
     val threadTokenUsage: RemoteThreadTokenUsage? = null,
+    val todayTokenUsage: DailyTokenUsage = DailyTokenUsage(),
     val isStatusLoading: Boolean = false,
     val statusError: String? = null,
     val approvalPolicy: String = "on-request",
@@ -579,6 +663,7 @@ data class AppUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dataSaverMode: DataSaverMode = DataSaverMode.CELLULAR,
     val sshKeepAliveSeconds: Int = 30,
+    val notificationsEnabled: Boolean = true,
     val customDataSaverSettings: CustomDataSaverSettings = CustomDataSaverSettings(),
     val isMeteredNetwork: Boolean = false,
     val pinnedThreadIds: Set<String> = emptySet(),
@@ -708,6 +793,7 @@ data class RemoteConfigSnapshot(
     val webSearch: Boolean? = null,
     val memories: Boolean = false,
     val mcpServers: Map<String, Boolean> = emptyMap(),
+    val mcpServerConfigs: Map<String, RemoteMcpServerConfig> = emptyMap(),
     val plugins: Map<String, Boolean> = emptyMap(),
     val projectCount: Int = 0,
 )

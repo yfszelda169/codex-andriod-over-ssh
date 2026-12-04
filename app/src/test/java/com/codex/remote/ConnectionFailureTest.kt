@@ -22,4 +22,12 @@ class ConnectionFailureTest {
         assertFalse(IllegalStateException("SSH authentication failed").isConnectionFailure())
         assertFalse(IllegalStateException("thread not found").isConnectionFailure())
     }
+
+    @Test
+    fun missingRemoteThreadIsDetectedSeparately() {
+        assertTrue(IllegalStateException("thread not found: 01a23e9e").isMissingThreadFailure())
+        assertTrue(IllegalStateException("wrapped", IllegalStateException("session not found")).isMissingThreadFailure())
+        assertFalse(IllegalStateException("thread is blocked by policy").isMissingThreadFailure())
+        assertFalse(IllegalStateException("connection reset").isMissingThreadFailure())
+    }
 }
