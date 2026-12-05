@@ -17,6 +17,7 @@ import com.codex.remote.domain.ConnectionSecrets
 import com.codex.remote.domain.CustomDataSaverSettings
 import com.codex.remote.domain.DataSaverMode
 import com.codex.remote.domain.SavedConnection
+import com.codex.remote.i18n.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,7 @@ class ConnectionStore(
 ) {
     private val key = stringPreferencesKey("connections_v1")
     private val projectRootKey = stringPreferencesKey("project_root")
+    private val appLanguageKey = stringPreferencesKey("app_language")
     private val interfaceFontScaleKey = floatPreferencesKey("font_scale_interface")
     private val threadListFontScaleKey = floatPreferencesKey("font_scale_thread_list")
     private val conversationFontScaleKey = floatPreferencesKey("font_scale_conversation")
@@ -78,8 +80,21 @@ class ConnectionStore(
         }
         .map { preferences -> preferences[projectRootKey] }
 
+    val appLanguage: Flow<AppLanguage> = context.connectionDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw error
+        }
+        .map { preferences -> AppLanguage.fromWire(preferences[appLanguageKey]) }
+
     suspend fun saveProjectRoot(path: String) {
         context.connectionDataStore.edit { preferences -> preferences[projectRootKey] = path }
+    }
+
+    suspend fun saveAppLanguage(language: AppLanguage) {
+        context.connectionDataStore.edit { preferences ->
+            preferences[appLanguageKey] = language.wireValue
+        }
     }
 
     val fontSettings: Flow<AppFontSettings> = context.connectionDataStore.data

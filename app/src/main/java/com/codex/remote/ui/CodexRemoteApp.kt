@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.codex.remote.AppViewModel
+import com.codex.remote.i18n.ProvideAppLanguage
 import com.codex.remote.ui.screens.ConnectionsScreen
 import com.codex.remote.ui.screens.OnboardingScreen
 import com.codex.remote.ui.screens.SettingsScreen
@@ -34,6 +35,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
 
     CodexRemoteTheme(themeMode = state.themeMode) {
         ProvideFontScale(state.fontSettings.interfaceScale) {
+            ProvideAppLanguage(state.appLanguage) {
             if (!state.initialStateLoaded ||
                 (checkingStartupConnection && !hasCachedConversation) ||
                 (!splashMinimumElapsed && !hasCachedConversation)
@@ -106,6 +108,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
                 onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
                 onSaveCustomDataSaverSettings = viewModel::saveCustomDataSaverSettings,
                 onSetPermissionMode = viewModel::setPermissionMode,
+                onSetAppLanguage = viewModel::setAppLanguage,
             )
         } else {
             WorkspaceScreen(
@@ -186,6 +189,7 @@ fun CodexRemoteApp(viewModel: AppViewModel) {
             onInboundShareConsumed = viewModel::consumeInboundShare,
             onDiscardPendingSubmission = viewModel::discardPendingComposerSubmission,
         )
+            }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.codex.remote.domain
 
 import kotlinx.serialization.Serializable
+import com.codex.remote.i18n.AppLanguage
 import java.util.Locale
 import java.util.UUID
 
@@ -546,6 +547,7 @@ enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 
 data class AppUiState(
     val savedConnections: List<SavedConnection> = emptyList(),
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val initialStateLoaded: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val showOnboarding: Boolean = false,
@@ -796,4 +798,6 @@ data class RemoteConfigSnapshot(
     val mcpServerConfigs: Map<String, RemoteMcpServerConfig> = emptyMap(),
     val plugins: Map<String, Boolean> = emptyMap(),
     val projectCount: Int = 0,
+    val replyLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val hostInstructions: String? = null,
 )

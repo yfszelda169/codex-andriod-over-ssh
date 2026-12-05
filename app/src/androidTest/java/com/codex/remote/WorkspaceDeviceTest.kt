@@ -14,6 +14,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
@@ -76,6 +78,8 @@ import com.codex.remote.ui.screens.WorkspaceScreen
 import com.codex.remote.ui.screens.SettingsScreen
 import com.codex.remote.ui.screens.readComposerImageAttachment
 import com.codex.remote.ui.theme.CodexRemoteTheme
+import com.codex.remote.i18n.AppLanguage
+import com.codex.remote.i18n.ProvideAppLanguage
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -120,6 +124,23 @@ class WorkspaceDeviceTest {
         captureScreenshot("04-workspace-chat.png")
         composeRule.onNodeWithContentDescription("打开会话").performClick()
         captureScreenshot("05-workspace-drawer.png")
+    }
+
+    @Test
+    fun localizedWorkspaceRendersInEnglish() {
+        show(mutableStateOf(readmeState()), language = AppLanguage.ENGLISH)
+
+        composeRule.onNodeWithText("Codex").assertExists()
+        captureScreenshot("localized-workspace-en.png")
+    }
+
+    @Test
+    fun localizedWorkspaceDoesNotLeaveChineseUiLabels() {
+        show(mutableStateOf(baseState()), language = AppLanguage.ENGLISH)
+
+        val chineseText = collectSemanticsText(composeRule.onRoot().fetchSemanticsNode())
+            .filter { text -> text.any { it in '\u3400'..'\u9fff' } }
+        assertTrue("Untranslated UI text: $chineseText", chineseText.isEmpty())
     }
 
     @Test
@@ -736,10 +757,12 @@ val answer = 42
     private fun show(
         state: MutableState<AppUiState>,
         callbacks: WorkspaceCallbacks = WorkspaceCallbacks(),
+        language: AppLanguage = AppLanguage.ZH_HANS,
     ) {
         composeRule.setContent {
             CodexRemoteTheme(themeMode = com.codex.remote.domain.AppThemeMode.LIGHT) {
-                WorkspaceScreen(
+                ProvideAppLanguage(language) {
+                    WorkspaceScreen(
                     state = state.value,
                     onOpenConnections = { callbacks.connectionListOpens++ },
                     onReconnect = { callbacks.reconnects++ },
@@ -791,8 +814,9 @@ val answer = 42
                     onTrustHostKey = {},
                     onRejectHostKey = {},
                     onDismissNotice = {},
-                    onFetchRemoteAsset = { _, _ -> },
-                )
+                        onFetchRemoteAsset = { _, _ -> },
+                    )
+                }
             }
         }
     }
@@ -1095,6 +1119,12 @@ private fun View.descendantTextViews(): List<TextView> = buildList {
     if (this@descendantTextViews is ViewGroup) {
         repeat(childCount) { childIndex -> addAll(getChildAt(childIndex).descendantTextViews()) }
     }
+}
+
+internal fun collectSemanticsText(node: SemanticsNode): List<String> = buildList {
+    node.config.getOrNull(SemanticsProperties.Text)
+        ?.forEach { add(it.text) }
+    node.children.forEach { addAll(collectSemanticsText(it)) }
 }
 
 private const val CONVERSATION_LIST = "conversation-list"

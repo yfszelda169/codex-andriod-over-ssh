@@ -14,6 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.codex.remote.i18n.AppLanguageRuntime
 
 class ConnectionKeepAliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -51,8 +52,8 @@ class ConnectionKeepAliveService : Service() {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_splash_mark)
-            .setContentTitle("Codex 远端会话")
-            .setContentText("锁屏时保持连接，避免正在生成的回复中断")
+            .setContentTitle(AppLanguageRuntime.translate(this, "Codex 远端会话"))
+            .setContentText(AppLanguageRuntime.translate(this, "锁屏时保持连接，避免正在生成的回复中断"))
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -113,10 +114,10 @@ class ConnectionKeepAliveService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "远端会话连接",
+            AppLanguageRuntime.translate(this, "远端会话连接"),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "在锁屏时保持 SSH 连接和正在运行的任务"
+            description = AppLanguageRuntime.translate(this@ConnectionKeepAliveService, "在锁屏时保持 SSH 连接和正在运行的任务")
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)

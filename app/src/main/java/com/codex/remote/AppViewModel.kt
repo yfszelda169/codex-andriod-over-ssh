@@ -75,6 +75,9 @@ import com.codex.remote.domain.dataSaverLoadAllThreads
 import com.codex.remote.domain.dataSaverHistoryTurns
 import com.codex.remote.domain.dataSaverThreadPageSize
 import com.codex.remote.domain.validationIssues
+import com.codex.remote.i18n.AppLanguage
+import com.codex.remote.i18n.AppLanguageRuntime
+import com.codex.remote.i18n.mergeHostLanguageInstructions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -179,6 +182,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.themeMode.collect { mode ->
                 _state.update { it.copy(themeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            store.appLanguage.collect { language ->
+                AppLanguageRuntime.selection = language
+                _state.update { it.copy(appLanguage = language) }
             }
         }
         viewModelScope.launch {
@@ -302,6 +311,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: AppThemeMode) {
         _state.update { it.copy(themeMode = mode) }
         viewModelScope.launch { runCatching { store.saveThemeMode(mode) } }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        AppLanguageRuntime.selection = language
+        _state.update { it.copy(appLanguage = language) }
+        viewModelScope.launch { runCatching { store.saveAppLanguage(language) } }
     }
 
     fun setDataSaverMode(mode: DataSaverMode) {
@@ -3107,6 +3122,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (snapshot.memories != baseline.memories) {
                 add("features.memories" to JsonPrimitive(snapshot.memories))
             }
+            if (snapshot.replyLanguage != baseline.replyLanguage) {
+                val instructions = mergeHostLanguageInstructions(
+                    baseline.hostInstructions,
+                    snapshot.replyLanguage,
+                )
+                add("instructions" to (instructions?.let(::JsonPrimitive) ?: JsonNull))
+            }
             snapshot.mcpServers.forEach { (name, enabled) ->
                 val original = baseline.mcpServers[name]
                 if (original != null && original != enabled && '.' !in name) {
@@ -3405,6 +3427,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                             ?.title
                                             ?: threadTitle.orEmpty(),
                                         summary = summary,
+                                        language = state.appLanguage,
                                     )
                                 }
                             }
@@ -3432,6 +3455,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                             .filterNotNull()
                                             .filter(String::isNotBlank)
                                             .joinToString("\n"),
+                                        language = state.appLanguage,
                                     )
                                 }
                             }

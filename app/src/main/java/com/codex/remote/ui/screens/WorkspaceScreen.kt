@@ -136,7 +136,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+import com.codex.remote.i18n.Text
+import com.codex.remote.i18n.LocalLanguageTranslator
+import com.codex.remote.i18n.AppLanguageRuntime
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1067,6 +1069,7 @@ private fun WorkspaceContent(
     modifier: Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val translator = LocalLanguageTranslator.current
     var showGoalEditor by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
     var pendingGoalObjective by rememberSaveable(state.selectedThreadId) { mutableStateOf<String?>(null) }
     var showReviewDialog by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
@@ -1106,7 +1109,7 @@ private fun WorkspaceContent(
         state.models.isNotEmpty()
     LaunchedEffect(state.notice) {
         state.notice?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(translator.translate(it))
             onDismissNotice()
         }
     }
@@ -1720,7 +1723,11 @@ private fun ContinuationHelpDialog(onDismiss: () -> Unit) {
             TextButton(
                 onClick = {
                     clipboard.setText(AnnotatedString(CONTINUATION_HOST_PROMPT))
-                    Toast.makeText(context, "已复制，可以发给主机上的 Codex", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        AppLanguageRuntime.translate(context, "已复制，可以发给主机上的 Codex"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 },
             ) {
                 Text("复制给主机的话")
@@ -3102,7 +3109,11 @@ private fun formatMediaTime(milliseconds: Int): String {
 private fun launchRemoteFile(context: Context, asset: RemoteAsset, share: Boolean) {
     val file = File(asset.localPath)
     if (!file.exists()) {
-        Toast.makeText(context, "文件缓存已失效，请重新取回", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            context,
+            AppLanguageRuntime.translate(context, "文件缓存已失效，请重新取回"),
+            Toast.LENGTH_SHORT,
+        ).show()
         return
     }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -3120,12 +3131,16 @@ private fun launchRemoteFile(context: Context, asset: RemoteAsset, share: Boolea
     }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     val chooser = Intent.createChooser(
         intent,
-        if (share) "分享或保存文件" else "打开文件",
+        AppLanguageRuntime.translate(context, if (share) "分享或保存文件" else "打开文件"),
     )
     try {
         context.startActivity(chooser)
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "手机上找不到可以处理此文件的 App", Toast.LENGTH_LONG).show()
+        Toast.makeText(
+            context,
+            AppLanguageRuntime.translate(context, "手机上找不到可以处理此文件的 App"),
+            Toast.LENGTH_LONG,
+        ).show()
     }
 }
 
@@ -3299,6 +3314,7 @@ private fun Composer(
     var restoredPendingSubmission by remember(state.selectedThreadId) { mutableStateOf(false) }
     var policyMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val composerTranslator = LocalLanguageTranslator.current
     val composerScope = rememberCoroutineScope()
     val uploadFileLimitBytes = state.customDataSaverSettings.normalized().uploadFileLimitMb * 1024L * 1024L
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -4043,6 +4059,7 @@ private fun Composer(
                                     modelId = selectedModel?.id,
                                     effort = state.selectedReasoningEffort,
                                     serviceTier = selectedServiceTier?.name,
+                                    translate = composerTranslator::translate,
                                 ),
                                 maxLabelWidth = 112.dp,
                                 enabled = state.models.isNotEmpty(),
@@ -5582,9 +5599,10 @@ internal fun modelSettingsSummary(
     modelId: String?,
     effort: String?,
     serviceTier: String?,
+    translate: (String) -> String = { it },
 ): String = listOfNotNull(
     modelId?.removePrefix("gpt-")?.removePrefix("GPT-") ?: "模型",
-    effort?.displayEffort(),
+    effort?.displayEffort()?.let(translate),
     serviceTier?.takeUnless { it.equals("standard", ignoreCase = true) },
 ).joinToString(" · ")
 

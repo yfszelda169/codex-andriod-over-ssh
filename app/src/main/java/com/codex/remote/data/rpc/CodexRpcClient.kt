@@ -45,6 +45,7 @@ import com.codex.remote.domain.TimelineItem
 import com.codex.remote.domain.TimelineKind
 import com.codex.remote.domain.ThreadGoal
 import com.codex.remote.domain.ThreadGoalStatus
+import com.codex.remote.i18n.extractHostLanguage
 import com.codex.remote.domain.buildRemoteChanges
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -788,6 +789,13 @@ class CodexRpcClient(
             },
         )
         val config = result.obj("config") ?: throw RpcException("config/read 未返回 config")
+        val userConfig = result.array("layers")
+            .asSequence()
+            .mapNotNull(JsonElement::asObject)
+            .firstOrNull { layer -> layer.obj("name")?.string("type") == "user" }
+            ?.obj("config")
+            ?: config
+        val hostInstructions = userConfig.string("instructions")
         val webSearch = (config["web_search"] as? JsonPrimitive)?.booleanOrNull
         val mcpServers = buildMap {
             config.obj("mcp_servers")?.forEach { (name, element) ->
@@ -813,6 +821,8 @@ class CodexRpcClient(
             mcpServerConfigs = mcpServerConfigs,
             plugins = plugins,
             projectCount = config.obj("projects")?.size ?: 0,
+            replyLanguage = extractHostLanguage(hostInstructions),
+            hostInstructions = hostInstructions,
         )
     }
 

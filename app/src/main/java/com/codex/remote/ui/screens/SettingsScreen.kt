@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
@@ -48,7 +49,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -73,6 +73,10 @@ import com.codex.remote.domain.DailyTokenUsage
 import com.codex.remote.domain.PermissionMode
 import com.codex.remote.domain.allowsFullAccessPermission
 import com.codex.remote.domain.isDataSaverActive
+import com.codex.remote.i18n.AppLanguage
+import com.codex.remote.i18n.LocalAppLanguage
+import com.codex.remote.i18n.LocalLanguageTranslator
+import com.codex.remote.i18n.Text
 import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
 import androidx.compose.ui.text.font.FontFamily
@@ -99,12 +103,17 @@ fun SettingsScreen(
     onSetNotificationsEnabled: (Boolean) -> Unit,
     onSaveCustomDataSaverSettings: (CustomDataSaverSettings) -> Unit,
     onSetPermissionMode: (PermissionMode) -> Unit,
+    onSetAppLanguage: (AppLanguage) -> Unit = {},
 ) {
     var showFontSettings by rememberSaveable { mutableStateOf(false) }
     var showThemeSettings by rememberSaveable { mutableStateOf(false) }
     var showDataTransferSettings by rememberSaveable { mutableStateOf(false) }
+    var showLanguageSettings by rememberSaveable { mutableStateOf(false) }
+    val translator = LocalLanguageTranslator.current
+    val resolvedLanguage = LocalAppLanguage.current
     BackHandler(
-        enabled = !state.isRootPickerOpen && !showFontSettings && !showThemeSettings,
+        enabled = !state.isRootPickerOpen && !showFontSettings && !showThemeSettings &&
+            !showDataTransferSettings && !showLanguageSettings,
         onBack = onBack,
     )
     val fullAccessAllowed = when {
@@ -180,6 +189,13 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsRow(
+                        icon = { Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                        title = "语言",
+                        subtitle = appLanguageLabel(state.appLanguage, resolvedLanguage, translator),
+                        onClick = { showLanguageSettings = true },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
                         icon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null, modifier = Modifier.size(22.dp)) },
                         title = "数据传输",
                         subtitle = dataSaverSummary(state),
@@ -246,7 +262,7 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = { Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(22.dp)) },
                         title = "客户端版本",
-                        subtitle = "${BuildConfig.VERSION_NAME} 汉化版",
+                        subtitle = "${BuildConfig.VERSION_NAME} 多语言版",
                         onClick = null,
                     )
                     SettingsDivider()
@@ -315,7 +331,70 @@ fun SettingsScreen(
             onSelect = onSetThemeMode,
         )
     }
+    if (showLanguageSettings) {
+        LanguageSettingsDialog(
+            selected = state.appLanguage,
+            onDismiss = { showLanguageSettings = false },
+            onSelect = {
+                onSetAppLanguage(it)
+                showLanguageSettings = false
+            },
+        )
+    }
 }
+
+@Composable
+private fun LanguageSettingsDialog(
+    selected: AppLanguage,
+    onDismiss: () -> Unit,
+    onSelect: (AppLanguage) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("应用语言") },
+        text = {
+            Column {
+                Text(
+                    "首次打开会跟随系统语言；无法识别的系统语言使用英语。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                AppLanguage.selectable.forEach { language ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { onSelect(language) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selected == language,
+                            onClick = { onSelect(language) },
+                        )
+                        Text(
+                            if (language == AppLanguage.SYSTEM) "跟随系统" else language.endonym,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
+}
+
+private fun appLanguageLabel(
+    language: AppLanguage,
+    resolvedLanguage: AppLanguage,
+    translator: com.codex.remote.i18n.LanguageTranslator,
+): String =
+    if (language == AppLanguage.SYSTEM) {
+        "${translator.translate("跟随系统")} · ${resolvedLanguage.endonym}"
+    } else {
+        language.endonym
+    }
 
 private fun themeSummary(mode: AppThemeMode): String = when (mode) {
     AppThemeMode.SYSTEM -> "跟随系统 · 自动切换浅色和深色"
@@ -335,22 +414,32 @@ private fun themeDescription(mode: AppThemeMode): String = when (mode) {
     AppThemeMode.DARK -> "始终使用低亮度的深色界面"
 }
 
-private fun fontSettingsSummary(settings: AppFontSettings): String = listOf(
-    "界面 ${fontPercent(settings.interfaceScale)}",
-    "列表 ${fontPercent(settings.threadListScale)}",
-    "对话 ${fontPercent(settings.conversationScale)}",
-    "输入 ${fontPercent(settings.composerScale)}",
-).joinToString(" · ")
+@Composable
+private fun fontSettingsSummary(settings: AppFontSettings): String {
+    val translator = LocalLanguageTranslator.current
+    val interfaceLabel = translator.translate("界面")
+    val threadListLabel = translator.translate("列表")
+    val conversationLabel = translator.translate("对话")
+    val composerLabel = translator.translate("输入")
+    return listOf(
+        "$interfaceLabel ${fontPercent(settings.interfaceScale)}",
+        "$threadListLabel ${fontPercent(settings.threadListScale)}",
+        "$conversationLabel ${fontPercent(settings.conversationScale)}",
+        "$composerLabel ${fontPercent(settings.composerScale)}",
+    ).joinToString(" · ")
+}
 
 private fun fontPercent(scale: Float): String = "${(scale * 100).roundToInt()}%"
 
-private fun todayTokenSummary(usage: DailyTokenUsage): String = buildString {
-    append("发送 ")
-    append(tokenCountLabel(usage.inputTokens))
-    append(" · 接收 ")
-    append(tokenCountLabel(usage.outputTokens))
-    append(" · 合计 ")
-    append(tokenCountLabel(usage.totalTokens))
+@Composable
+private fun todayTokenSummary(usage: DailyTokenUsage): String {
+    val translator = LocalLanguageTranslator.current
+    val sent = translator.translate("发送")
+    val received = translator.translate("接收")
+    val total = translator.translate("合计")
+    return "$sent ${tokenCountLabel(usage.inputTokens)} · " +
+        "$received ${tokenCountLabel(usage.outputTokens)} · " +
+        "$total ${tokenCountLabel(usage.totalTokens)}"
 }
 
 internal fun tokenCountLabel(value: Long): String =
@@ -399,20 +488,29 @@ private fun ThemeSettingsDialog(
     )
 }
 
-private fun dataSaverSummary(state: AppUiState): String = when (state.dataSaverMode) {
-    DataSaverMode.OFF -> "关闭 · 使用完整会话和历史"
-    DataSaverMode.CELLULAR -> if (state.isDataSaverActive) {
-        "移动数据已生效 · 首批会话 · 最近 2 轮 · 图片手动下载"
-    } else {
-        "仅移动数据 · 当前 Wi‑Fi 使用完整模式"
-    }
-    DataSaverMode.ALWAYS -> "始终生效 · 首批会话 · 最近 2 轮 · 图片手动下载"
-    DataSaverMode.CUSTOM -> if (state.isDataSaverActive) {
-        val pageSize = state.customDataSaverSettings.threadPageSize
-        val pageLabel = if (pageSize == 0) "全部会话" else "$pageSize 条会话"
-        "自定义已生效 · $pageLabel · ${state.customDataSaverSettings.historyTurns} 轮历史"
-    } else {
-        "自定义 · 当前网络使用完整模式"
+@Composable
+private fun dataSaverSummary(state: AppUiState): String {
+    val translator = LocalLanguageTranslator.current
+    return when (state.dataSaverMode) {
+        DataSaverMode.OFF -> "关闭 · 使用完整会话和历史"
+        DataSaverMode.CELLULAR -> if (state.isDataSaverActive) {
+            "移动数据已生效 · 首批会话 · 最近 2 轮 · 图片手动下载"
+        } else {
+            "仅移动数据 · 当前 Wi‑Fi 使用完整模式"
+        }
+        DataSaverMode.ALWAYS -> "始终生效 · 首批会话 · 最近 2 轮 · 图片手动下载"
+        DataSaverMode.CUSTOM -> if (state.isDataSaverActive) {
+            val pageSize = state.customDataSaverSettings.threadPageSize
+            val sessionsUnit = translator.translate("条会话")
+            val pageLabel = if (pageSize == 0) {
+                translator.translate("全部会话")
+            } else {
+                "$pageSize $sessionsUnit"
+            }
+            "自定义已生效 · $pageLabel · ${state.customDataSaverSettings.historyTurns} 轮历史"
+        } else {
+            "自定义 · 当前网络使用完整模式"
+        }
     }
 }
 

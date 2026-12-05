@@ -58,7 +58,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.codex.remote.i18n.Text
+import com.codex.remote.i18n.LocalLanguageTranslator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -105,6 +106,7 @@ fun ConnectionsScreen(
     onDismissNotice: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val translator = LocalLanguageTranslator.current
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingDelete = pendingDeleteId?.let { id ->
         state.savedConnections.firstOrNull { it.id == id }
@@ -112,7 +114,7 @@ fun ConnectionsScreen(
     BackHandler(enabled = !state.showConnectionEditor, onBack = onBack)
     LaunchedEffect(state.notice) {
         state.notice?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(translator.translate(it))
             onDismissNotice()
         }
     }

@@ -41,7 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.codex.remote.i18n.Text
+import androidx.compose.material3.Text as MaterialText
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -597,7 +598,7 @@ private fun DiffLineRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SelectionContainer(Modifier.weight(1f)) {
-                Text(
+                MaterialText(
                     displayedText,
                     style = MonoText,
                     color = when (line.kind) {

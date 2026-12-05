@@ -36,7 +36,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -53,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.codex.remote.domain.AppUiState
 import com.codex.remote.domain.RemoteConfigSnapshot
 import com.codex.remote.domain.RemoteMcpServerConfig
+import com.codex.remote.i18n.AppLanguage
+import com.codex.remote.i18n.LocalLanguageTranslator
+import com.codex.remote.i18n.Text
 import com.codex.remote.ui.theme.CodexRadius
 import com.codex.remote.ui.theme.CodexSpacing
 
@@ -70,9 +72,10 @@ fun RemoteSettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarTranslator = LocalLanguageTranslator.current
     LaunchedEffect(state.notice) {
         state.notice?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(snackbarTranslator.translate(it))
             onDismissNotice()
         }
     }
@@ -142,6 +145,8 @@ private fun RemoteSettingsForm(
     var webSearch by remember(snapshot.webSearch) { mutableStateOf(snapshot.webSearch ?: false) }
     var webSearchTouched by remember(snapshot.webSearch) { mutableStateOf(false) }
     var memories by remember(snapshot.memories) { mutableStateOf(snapshot.memories) }
+    var replyLanguage by remember(snapshot.replyLanguage) { mutableStateOf(snapshot.replyLanguage) }
+    val translator = LocalLanguageTranslator.current
     val mcpState = remember(snapshot) {
         mutableStateMapOf<String, Boolean>().also { it.putAll(snapshot.mcpServers) }
     }
@@ -160,6 +165,8 @@ private fun RemoteSettingsForm(
         mcpServerConfigs = snapshot.mcpServerConfigs,
         plugins = pluginState.toMap(),
         projectCount = snapshot.projectCount,
+        replyLanguage = replyLanguage,
+        hostInstructions = snapshot.hostInstructions,
     )
     val changed = edited != snapshot
 
@@ -210,6 +217,20 @@ private fun RemoteSettingsForm(
             options = listOf("read-only", "workspace-write", "danger-full-access"),
             optionLabel = ::sandboxLabel,
             onSelect = { sandbox = it },
+        )
+        HorizontalDivider(Modifier.padding(start = CodexSpacing.pageGutter))
+        DropdownSetting(
+            title = "回复语言",
+            value = hostLanguageLabel(replyLanguage, translator),
+            options = AppLanguage.selectable.map { it.wireValue },
+            optionLabel = { wire -> hostLanguageLabel(AppLanguage.fromWire(wire), translator) },
+            onSelect = { wire -> replyLanguage = AppLanguage.fromWire(wire) },
+        )
+        Text(
+            "通过远端 Codex 的全局 instructions 设置，保留原有指令；仅影响新会话。",
+            modifier = Modifier.padding(horizontal = CodexSpacing.pageGutter, vertical = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         SettingsSectionLabel("功能")
@@ -426,3 +447,9 @@ private fun sandboxLabel(value: String): String = when (value) {
     "danger-full-access" -> "完全访问"
     else -> value
 }
+
+private fun hostLanguageLabel(
+    language: AppLanguage,
+    translator: com.codex.remote.i18n.LanguageTranslator,
+): String =
+    if (language == AppLanguage.SYSTEM) translator.translate("跟随主机") else language.endonym

@@ -12,17 +12,25 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.codex.remote.i18n.AppLanguage
+import com.codex.remote.i18n.translateForLanguage
 
 class RemoteNotifier(private val context: Context) {
     init {
-        createChannels()
+        createChannels(AppLanguage.SYSTEM)
     }
 
     @SuppressLint("MissingPermission")
-    fun notifyTurnComplete(threadId: String, threadTitle: String, summary: String) {
+    fun notifyTurnComplete(
+        threadId: String,
+        threadTitle: String,
+        summary: String,
+        language: AppLanguage = AppLanguage.SYSTEM,
+    ) {
         if (!canNotify()) return
-        val title = "Codex 任务已完成"
-        val content = threadTitle.ifBlank { "远端任务" }
+        createChannels(language)
+        val title = translateForLanguage(context, language, "Codex 任务已完成")
+        val content = threadTitle.ifBlank { translateForLanguage(context, language, "远端任务") }
         val notification = NotificationCompat.Builder(context, TASK_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_splash_mark)
             .setContentTitle(title)
@@ -49,12 +57,22 @@ class RemoteNotifier(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun notifyApprovalRequired(threadId: String, threadTitle: String, detail: String) {
+    fun notifyApprovalRequired(
+        threadId: String,
+        threadTitle: String,
+        detail: String,
+        language: AppLanguage = AppLanguage.SYSTEM,
+    ) {
         if (!canNotify()) return
+        createChannels(language)
         val notification = NotificationCompat.Builder(context, APPROVAL_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_splash_mark)
-            .setContentTitle("Codex 需要你的确认")
-            .setContentText(threadTitle.ifBlank { detail.ifBlank { "远端任务正在等待审批" } })
+            .setContentTitle(translateForLanguage(context, language, "Codex 需要你的确认"))
+            .setContentText(
+                threadTitle.ifBlank {
+                    detail.ifBlank { translateForLanguage(context, language, "远端任务正在等待审批") }
+                },
+            )
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
                     listOf(threadTitle, detail)
@@ -102,24 +120,24 @@ class RemoteNotifier(private val context: Context) {
         )
     }
 
-    private fun createChannels() {
+    private fun createChannels(language: AppLanguage) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
                 TASK_CHANNEL_ID,
-                "任务完成",
+                translateForLanguage(context, language, "任务完成"),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "远端任务完成后的提醒"
+                description = translateForLanguage(context, language, "远端任务完成后的提醒")
             },
         )
         manager.createNotificationChannel(
             NotificationChannel(
                 APPROVAL_CHANNEL_ID,
-                "需要审批",
+                translateForLanguage(context, language, "需要审批"),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "远端 Codex 等待确认或输入时提醒"
+                description = translateForLanguage(context, language, "远端 Codex 等待确认或输入时提醒")
             },
         )
     }
