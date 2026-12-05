@@ -151,11 +151,11 @@ Use a dedicated, least-privilege remote account. Prefer Tailscale, WireGuard, or
 
 ### Computer
 
-- 8GB RAM minimum; 16GB recommended
-- SSD and stable network connection
+- **Recommended: a Mac mini with 16GB RAM or more**, powered on 24/7 and configured not to sleep
+- Other Mac/Linux hosts should provide equivalent RAM, SSD, and network stability
 - At least 10GB free space for ordinary projects
 - More CPU, RAM, or disk for large builds, emulators, or ML workloads
-- Computer kept powered on and reachable
+- Keep the computer powered and reachable; use a stable power source and disable automatic sleep
 
 The current primary compatibility baseline is Codex CLI `0.164.0`. Other versions may work, but run protocol regression tests after a major Codex upgrade.
 
