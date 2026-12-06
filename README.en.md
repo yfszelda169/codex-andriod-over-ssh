@@ -35,7 +35,18 @@ Codex over SSH is an Android remote client. It connects to your Codex host over 
 > - If WireGuard is used in mainland China, the Codex SSH host must also be in mainland China.
 > - Do not expose SSH port 22 directly to the public internet.
 
-### 1. Host requirements
+### 1. One-click host setup (recommended)
+
+Windows and macOS users can prepare the host with **Codex Remote Helper**:
+
+- Open [Codex Remote Helper](https://github.com/yfszelda169/codex-remote-helper), download the build for your platform, and run it.
+- Click **Prepare**.
+- The Helper checks and, when needed, installs Codex, enables SSH and SFTP, starts the official `app-server` daemon, and shows the host, port, username, and host fingerprint.
+- To create a connection key, click **Generate phone key**, copy the `.key` file from Downloads to the phone, and choose **Read from key file** in the app.
+
+The Helper console listens only on `127.0.0.1` and never sends the private key over the network. If you do not have a desktop or prefer manual setup, continue with the steps below.
+
+### 2. Host requirements
 
 - macOS or Linux (recommended), or a working Windows OpenSSH setup.
 - OpenSSH Server with password or PEM/OpenSSH private-key authentication.
@@ -50,13 +61,13 @@ codex --version
 codex app-server proxy --help
 ```
 
-### 2. Install the app
+### 3. Install the app
 
 Download the latest APK from [GitHub Releases](https://github.com/yfszelda169/codex-andriod-over-ssh/releases).
 
 Android 8.0 and newer can install it directly. Android may ask you to allow installation from the browser or file manager.
 
-### 3. Connect and complete the first action
+### 4. Connect and complete the first action
 
 Enter the host, SSH port, username, and either a password or an OpenSSH/PEM private key.
 

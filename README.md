@@ -36,7 +36,18 @@ Codex over SSH 是一个 Android 远程客户端。它通过 SSH 连接你自己
 > - 如果在中国境内使用 WireGuard，Codex SSH 主机也必须部署在中国境内。
 > - 不要把 SSH 的 22 端口直接暴露到公网。
 
-### 1. 主机要求
+### 1. 一键部署主机（推荐）
+
+Windows 或 macOS 用户可以使用 **Codex Remote Helper** 一键部署手机所需的主机环境：
+
+- 打开 [Codex Remote Helper](https://github.com/yfszelda169/codex-remote-helper)，下载并运行对应平台版本。
+- 点击“一键准备”。
+- Helper 会检查并按需安装 Codex、开启 SSH 与 SFTP、启动官方 `app-server` daemon，并显示连接地址、端口、用户名和主机指纹。
+- 需要密钥时点击“生成手机密钥”，把下载目录中的 `.key` 文件传到手机，在 App 中选择“从密钥文件读取”。
+
+Helper 的本机控制台只监听 `127.0.0.1`，不会通过网络发送私钥。没有桌面环境或不想使用 Helper 时，继续按下面的手动步骤配置。
+
+### 2. 主机要求
 
 - macOS 或 Linux（推荐），或可用的 Windows OpenSSH 环境。
 - OpenSSH Server，支持密码或 PEM/OpenSSH 私钥登录。
@@ -51,13 +62,13 @@ codex --version
 codex app-server proxy --help
 ```
 
-### 2. 安装 App
+### 3. 安装 App
 
 从 [GitHub Releases](https://github.com/yfszelda169/codex-andriod-over-ssh/releases) 下载最新 APK。
 
 Android 8.0 及以上可以直接安装。安装时，系统可能会要求允许浏览器或文件管理器安装应用。
 
-### 3. 连接并完成第一次操作
+### 4. 连接并完成第一次操作
 
 在 App 中填写主机地址、SSH 端口、用户名，以及密码或 OpenSSH/PEM 私钥。
 
