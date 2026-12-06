@@ -52,7 +52,8 @@ Android `0.4.0` adds:
   Android shares now import text, images, and files into the composer.
 - Audio/video remote previews are available. Audio attachments, dictation,
   realtime voice, and a complete generated-media library remain.
-- Temporary `/side` chats are intentionally omitted on phones because of screen size; they can be reconsidered for the Pad layout.
+- Temporary `/side` chats are implemented on the Pad branch with `thread/fork` and
+  `ephemeral=true`; the phone edition still omits them because of screen size.
 - Memories controls, personality selection, and auto-review-denial approval shortcuts.
 - Historical-turn fork selection through `thread/fork.lastTurnId`; current fork copies the complete task.
 

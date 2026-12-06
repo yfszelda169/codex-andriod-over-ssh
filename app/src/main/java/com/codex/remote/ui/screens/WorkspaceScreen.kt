@@ -166,6 +166,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -173,11 +183,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
@@ -226,6 +239,7 @@ import com.codex.remote.domain.remoteImageReferences
 import com.codex.remote.domain.replaceComposerTrigger
 import com.codex.remote.domain.rewriteRemoteImageSources
 import com.codex.remote.ui.layout.hasPermanentSidebar
+import com.codex.remote.ui.layout.isPadThreePaneWidth
 import com.codex.remote.ui.layout.responsiveLayoutMode
 import com.codex.remote.ui.layout.sidebarWidth
 import com.codex.remote.ui.theme.LocalConversationFontScale
@@ -283,6 +297,11 @@ fun WorkspaceScreen(
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
     onComposerSubmissionRestored: () -> Unit,
     onStop: () -> Unit,
+    onOpenPadSideChat: () -> Unit,
+    onNewPadSideChat: () -> Unit,
+    onSendPadSideChat: (String) -> Unit,
+    onStopPadSideChat: () -> Unit,
+    onPadSideChatApproval: (String, Map<String, List<String>>) -> Unit,
     onCompactThread: () -> Unit,
     onForkThread: () -> Unit,
     onStartReview: (ReviewTargetKind, String) -> Unit,
@@ -373,20 +392,222 @@ fun WorkspaceScreen(
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val padThreePaneWindow = isPadThreePaneWidth(LocalConfiguration.current.screenWidthDp.dp)
+    val padShortcutFocusRequester = remember { FocusRequester() }
+    var padSelectedTool by rememberSaveable { mutableStateOf(PadTool.SIDE_CHAT) }
+    var padPanelCollapsed by rememberSaveable { mutableStateOf(false) }
+    var padToolOverlayOpen by rememberSaveable { mutableStateOf(false) }
+    var padThreePaneActive by remember { mutableStateOf(padThreePaneWindow) }
+    LaunchedEffect(Unit) {
+        runCatching { padShortcutFocusRequester.requestFocus() }
+    }
     val hideComposerIme = {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+    fun selectPadTool(tool: PadTool) {
+        padSelectedTool = tool
+        padPanelCollapsed = false
+        when (tool) {
+            PadTool.SIDE_CHAT -> {
+                if (state.selectedThreadId != null &&
+                    state.padSideChatThreadId == null &&
+                    !state.padSideChatLoading
+                ) {
+                    onOpenPadSideChat()
+                }
+            }
+            PadTool.CHANGES -> onOpenChanges()
+            PadTool.MCP -> onLoadMcpStatus()
+            PadTool.TERMINAL -> Unit
+        }
+    }
+    fun openPadTool(tool: PadTool) {
+        if (!padThreePaneActive) padToolOverlayOpen = true
+        selectPadTool(tool)
     }
     LaunchedEffect(drawerState.targetValue) {
         if (drawerState.targetValue == DrawerValue.Open) hideComposerIme()
     }
     BoxWithConstraints(
-        Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTapGestures(onTap = { focusManager.clearFocus() })
-        },
+        Modifier.fillMaxSize()
+            .focusRequester(padShortcutFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed) {
+                    if (event.type == KeyEventType.KeyDown &&
+                        event.key == Key.Escape &&
+                        (padToolOverlayOpen || !padPanelCollapsed)
+                    ) {
+                        if (padToolOverlayOpen) {
+                            padToolOverlayOpen = false
+                        } else {
+                            padPanelCollapsed = true
+                        }
+                        focusManager.clearFocus()
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    when {
+                        event.isShiftPressed && event.key == Key.T -> {
+                            openPadTool(PadTool.TERMINAL)
+                            true
+                        }
+                        event.isShiftPressed && event.key == Key.H -> {
+                            openPadTool(PadTool.SIDE_CHAT)
+                            true
+                        }
+                        event.isShiftPressed && event.key == Key.C -> {
+                            openPadTool(PadTool.CHANGES)
+                            true
+                        }
+                        event.isShiftPressed && event.key == Key.M -> {
+                            openPadTool(PadTool.MCP)
+                            true
+                        }
+                        !event.isShiftPressed && event.key == Key.N -> {
+                            onNewThread()
+                            true
+                        }
+                        !event.isShiftPressed && event.key == Key.Comma -> {
+                            onOpenSettings()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { focusManager.clearFocus() })
+            },
     ) {
         val layoutMode = responsiveLayoutMode(maxWidth)
-        if (layoutMode.hasPermanentSidebar) {
+        val padThreePane = isPadThreePaneWidth(maxWidth)
+        LaunchedEffect(padThreePane) {
+            padThreePaneActive = padThreePane
+            if (padThreePane) padToolOverlayOpen = false
+        }
+        if (padThreePane) {
+            Row(Modifier.fillMaxSize()) {
+                ProvideFontScale(
+                    state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
+                ) {
+                    WorkspaceSidebar(
+                        state = state,
+                        modifier = Modifier.width(layoutMode.sidebarWidth).fillMaxHeight(),
+                        onNewThread = onNewThread,
+                        onOpenProjectPicker = onOpenProjectPicker,
+                        onSelectThread = onSelectThread,
+                        onRenameThread = { renameTargetId = it.id },
+                        onArchiveThread = { archiveTargetId = it.id },
+                        onSetThreadPinned = onSetThreadPinned,
+                        onOpenArchivedTasks = {
+                            showArchivedTasks = true
+                            onLoadArchivedThreads()
+                        },
+                        onOpenSettings = onOpenSettings,
+                    )
+                }
+                HorizontalDivider(Modifier.fillMaxHeight().width(1.dp))
+                WorkspaceContent(
+                    state = state,
+                    showMenu = false,
+                    onMenu = {},
+                    onOpenPadTools = { openPadTool(padSelectedTool) },
+                    onSend = onSend,
+                    onLoadComposerCatalog = onLoadComposerCatalog,
+                    onSearchRemoteFiles = onSearchRemoteFiles,
+                    onOpenChanges = onOpenChanges,
+                    onClearChanges = onClearChanges,
+                    onStageChangedFile = onStageChangedFile,
+                    onUnstageChangedFile = onUnstageChangedFile,
+                    onStageAllChanges = onStageAllChanges,
+                    onRevertChangedFile = onRevertChangedFile,
+                    onCommitChanges = onCommitChanges,
+                    onInboundShareConsumed = onInboundShareConsumed,
+                    onDiscardPendingSubmission = onDiscardPendingSubmission,
+                    onComposerSubmissionRestored = onComposerSubmissionRestored,
+                    onReconnect = onReconnect,
+                    onStop = onStop,
+                    onLoadOlderHistory = onLoadOlderHistory,
+                    onCompactThread = onCompactThread,
+                    onForkThread = onForkThread,
+                    onStartReview = onStartReview,
+                    onRunInit = onRunInit,
+                    onLoadMcpStatus = onLoadMcpStatus,
+                    onStartTerminal = onStartTerminal,
+                    onStopTerminal = onStopTerminal,
+                    onClearTerminal = onClearTerminal,
+                    onSendTerminalInput = onSendTerminalInput,
+                    onResizeTerminal = onResizeTerminal,
+                    onReloadMcpServers = onReloadMcpServers,
+                    onStartMcpLogin = onStartMcpLogin,
+                    onReadMcpResource = onReadMcpResource,
+                    onCallMcpTool = onCallMcpTool,
+                    onClearMcpResult = onClearMcpResult,
+                    onReloadSkills = onReloadSkills,
+                    onLoadPluginCatalog = onLoadPluginCatalog,
+                    onSetSkillEnabled = onSetSkillEnabled,
+                    onInstallPlugin = onInstallPlugin,
+                    onUninstallPlugin = onUninstallPlugin,
+                    onSubmitFeedback = onSubmitFeedback,
+                    onSetGoal = onSetGoal,
+                    onSetGoalStatus = onSetGoalStatus,
+                    onClearGoal = onClearGoal,
+                    onShowStatus = onShowStatus,
+                    onNewThread = onNewThread,
+                    onRenameCurrentThread = { state.selectedThreadId?.let { renameTargetId = it } },
+                    onArchiveCurrentThread = { state.selectedThreadId?.let { archiveTargetId = it } },
+                    onSetModel = onSetModel,
+                    onSetReasoningEffort = onSetReasoningEffort,
+                    onSetServiceTier = onSetServiceTier,
+                    onSetCollaborationMode = onSetCollaborationMode,
+                    onSetPermissionProfile = onSetPermissionProfile,
+                    onSetPermissionMode = onSetPermissionMode,
+                    onLoadRemoteDirectory = onLoadRemoteDirectory,
+                    onClearRemoteDirectory = onClearRemoteDirectory,
+                    onOpenProjectPicker = onOpenProjectPicker,
+                    onSwitchConnection = onSwitchConnection,
+                    onStartLogin = onStartLogin,
+                    onOpenConnections = onOpenConnections,
+                    onDismissNotice = onDismissNotice,
+                    onFetchRemoteAsset = onFetchRemoteAsset,
+                    modifier = Modifier.weight(1f),
+                )
+                HorizontalDivider(Modifier.fillMaxHeight().width(1.dp))
+                PadToolPanel(
+                    state = state,
+                    selectedTool = padSelectedTool,
+                    collapsed = padPanelCollapsed,
+                    onSelectTool = ::selectPadTool,
+                    onToggleCollapsed = { padPanelCollapsed = !padPanelCollapsed },
+                    onOpenChanges = onOpenChanges,
+                    onClearChanges = onClearChanges,
+                    onStageChangedFile = onStageChangedFile,
+                    onUnstageChangedFile = onUnstageChangedFile,
+                    onStageAllChanges = onStageAllChanges,
+                    onRevertChangedFile = onRevertChangedFile,
+                    onCommitChanges = onCommitChanges,
+                    onStartReview = onStartReview,
+                    onStartTerminal = onStartTerminal,
+                    onStopTerminal = onStopTerminal,
+                    onClearTerminal = onClearTerminal,
+                    onSendTerminalInput = onSendTerminalInput,
+                    onResizeTerminal = onResizeTerminal,
+                    onReloadMcpServers = onReloadMcpServers,
+                    onStartMcpLogin = onStartMcpLogin,
+                    onReadMcpResource = onReadMcpResource,
+                    onCallMcpTool = onCallMcpTool,
+                    onClearMcpResult = onClearMcpResult,
+                    onOpenPadSideChat = onOpenPadSideChat,
+                    onNewPadSideChat = onNewPadSideChat,
+                    onSendPadSideChat = onSendPadSideChat,
+                    onStopPadSideChat = onStopPadSideChat,
+                )
+            }
+        } else if (layoutMode.hasPermanentSidebar) {
             Row(Modifier.fillMaxSize()) {
                 ProvideFontScale(
                     state.fontSettings.threadListScale / state.fontSettings.interfaceScale,
@@ -524,6 +745,7 @@ fun WorkspaceScreen(
                         hideComposerIme()
                         scope.launch { drawerState.open() }
                     },
+                    onOpenPadTools = { openPadTool(padSelectedTool) },
                     onSend = onSend,
                     onLoadComposerCatalog = onLoadComposerCatalog,
                     onSearchRemoteFiles = onSearchRemoteFiles,
@@ -595,11 +817,66 @@ fun WorkspaceScreen(
         }
     }
 
+    if (padToolOverlayOpen && !padThreePaneActive) {
+        Dialog(
+            onDismissRequest = { padToolOverlayOpen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .clickable { padToolOverlayOpen = false },
+                )
+                PadToolPanel(
+                    state = state,
+                    selectedTool = padSelectedTool,
+                    collapsed = false,
+                    onSelectTool = ::selectPadTool,
+                    onToggleCollapsed = { padToolOverlayOpen = false },
+                    onOpenChanges = onOpenChanges,
+                    onClearChanges = onClearChanges,
+                    onStageChangedFile = onStageChangedFile,
+                    onUnstageChangedFile = onUnstageChangedFile,
+                    onStageAllChanges = onStageAllChanges,
+                    onRevertChangedFile = onRevertChangedFile,
+                    onCommitChanges = onCommitChanges,
+                    onStartReview = onStartReview,
+                    onStartTerminal = onStartTerminal,
+                    onStopTerminal = onStopTerminal,
+                    onClearTerminal = onClearTerminal,
+                    onSendTerminalInput = onSendTerminalInput,
+                    onResizeTerminal = onResizeTerminal,
+                    onReloadMcpServers = onReloadMcpServers,
+                    onStartMcpLogin = onStartMcpLogin,
+                    onReadMcpResource = onReadMcpResource,
+                    onCallMcpTool = onCallMcpTool,
+                    onClearMcpResult = onClearMcpResult,
+                    onOpenPadSideChat = onOpenPadSideChat,
+                    onNewPadSideChat = onNewPadSideChat,
+                    onSendPadSideChat = onSendPadSideChat,
+                    onStopPadSideChat = onStopPadSideChat,
+                )
+            }
+        }
+    }
+
     state.pendingApproval?.let { approval ->
         ApprovalDialog(
             approval = approval,
             onDecision = onApproval,
         )
+    }
+    if (state.pendingApproval == null) {
+        state.padSideChatPendingApproval?.let { approval ->
+            ApprovalDialog(
+                approval = approval,
+                onDecision = onPadSideChatApproval,
+            )
+        }
     }
     if (state.isProjectPickerOpen) {
         ProjectPickerDialog(
@@ -1008,6 +1285,7 @@ private fun WorkspaceContent(
     state: AppUiState,
     showMenu: Boolean,
     onMenu: () -> Unit,
+    onOpenPadTools: (() -> Unit)? = null,
     onSend: (String, List<ComposerMention>, List<ComposerImageAttachment>, List<ComposerFileAttachment>, Boolean) -> Unit,
     onLoadComposerCatalog: () -> Unit,
     onSearchRemoteFiles: (String) -> Unit,
@@ -1151,6 +1429,17 @@ private fun WorkspaceContent(
                         }
                         if (state.connectionStatus == ConnectionStatus.CONNECTED || currentThread != null) {
                             val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+                            onOpenPadTools?.let { openTools ->
+                                IconButton(
+                                    onClick = openTools,
+                                    modifier = Modifier.testTag("open-pad-tools"),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Tune,
+                                        contentDescription = translator.translate("打开工具台"),
+                                    )
+                                }
+                            }
                             ThreadHeaderOverflow(
                                 onOpenSkillsPlugins = if (connected) {
                                     { showSkillsPlugins = true }
@@ -1688,7 +1977,7 @@ private fun ContinuationHelpDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "当前连接使用普通模式。手机锁屏、断网或 SSH 超时后，正在运行的任务会随连接中断。",
+                    "当前连接使用普通模式。平板锁屏、断网或 SSH 超时后，正在运行的任务会随连接中断。",
                 )
                 Text(
                     "如果 Codex 主机启用了常驻后台服务，任务会在主机上继续运行；重新连接后仍能看到进度和最终结果。",
@@ -1737,7 +2026,7 @@ private fun ContinuationHelpDialog(onDismiss: () -> Unit) {
 }
 
 private const val CONTINUATION_HOST_PROMPT =
-    "请在我的 Codex 主机上启用常驻 app-server daemon，保留现有配置，不要升级 Codex。启用后，手机断线时任务仍能继续运行。"
+    "请在我的 Codex 主机上启用常驻 app-server daemon，保留现有配置，不要升级 Codex。启用后，平板断线时任务仍能继续运行。"
 
 internal data class TimelinePresentationItem(
     val item: TimelineItem,
@@ -2212,7 +2501,7 @@ private const val MAX_BOTTOM_SCROLL_STEPS = 1_000
 private const val BOTTOM_LAYOUT_SETTLE_FRAMES = 8
 
 @Composable
-private fun TurnProcessSummary(
+internal fun TurnProcessSummary(
     presentation: TimelinePresentationItem,
     modifier: Modifier,
 ) {
@@ -2264,7 +2553,7 @@ private fun TurnProcessSummary(
 }
 
 @Composable
-private fun TimelineRow(item: TimelineItem, modifier: Modifier) {
+internal fun TimelineRow(item: TimelineItem, modifier: Modifier) {
     when (item.kind) {
         TimelineKind.USER -> Row(modifier, horizontalArrangement = Arrangement.End) {
             Surface(
@@ -2905,7 +3194,7 @@ private fun RemoteFileDialog(
                     when {
                         state?.isLoading == true -> "正在通过 SSH/SFTP 从远端取回文件…"
                         state?.error != null -> "取回失败：${state.error}"
-                        asset != null -> "文件已取回到手机缓存，可以打开或分享保存。"
+                        asset != null -> "文件已取回到本地缓存，可以打开或分享保存。"
                         else -> "准备取回远端文件…"
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -3138,7 +3427,7 @@ private fun launchRemoteFile(context: Context, asset: RemoteAsset, share: Boolea
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(
             context,
-            AppLanguageRuntime.translate(context, "手机上找不到可以处理此文件的 App"),
+            AppLanguageRuntime.translate(context, "此设备上找不到可以处理此文件的 App"),
             Toast.LENGTH_LONG,
         ).show()
     }

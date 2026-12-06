@@ -149,7 +149,7 @@ internal fun DataTransferSettingsScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "控制手机通过 SSH 拉取的会话、历史、图片和文件。只影响手机侧，不会限制远端 Codex 执行任务。",
+                "控制平板通过 SSH 拉取的会话、历史、图片和文件。只影响平板侧，不会限制远端 Codex 执行任务。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -157,7 +157,7 @@ internal fun DataTransferSettingsScreen(
             TransferSectionLabel("传输策略")
             TransferModeCard(
                 title = "仅移动数据",
-                subtitle = "Wi‑Fi 保持完整体验，使用手机流量时自动限制传输。",
+                subtitle = "Wi‑Fi 保持完整体验，使用移动网络时自动限制传输。",
                 badge = "推荐",
                 selected = mode == DataSaverMode.CELLULAR,
                 onClick = { onSelectMode(DataSaverMode.CELLULAR) },
@@ -282,7 +282,7 @@ internal fun DataTransferSettingsScreen(
                     Column {
                         Text("远端文件缓存", style = MaterialTheme.typography.labelLarge)
                         Text(
-                            "远端文件大小和修改时间未变时，直接复用手机缓存，不重复下载。",
+                            "远端文件大小和修改时间未变时，直接复用平板缓存，不重复下载。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -424,7 +424,7 @@ private fun CustomDataTransferSettingsScreen(
                     .widthIn(max = 840.dp),
             ) {
                 Text(
-                    "分别控制手机拉取的内容。自定义模式默认只在移动网络生效，不会限制远端 Codex 执行任务。",
+                    "分别控制平板拉取的内容。自定义模式默认只在移动网络生效，不会限制远端 Codex 执行任务。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

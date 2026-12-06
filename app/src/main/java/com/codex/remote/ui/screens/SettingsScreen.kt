@@ -409,7 +409,7 @@ private fun themeLabel(mode: AppThemeMode): String = when (mode) {
 }
 
 private fun themeDescription(mode: AppThemeMode): String = when (mode) {
-    AppThemeMode.SYSTEM -> "手机切换深色模式时自动跟随"
+    AppThemeMode.SYSTEM -> "系统切换深色模式时自动跟随"
     AppThemeMode.LIGHT -> "始终使用明亮的浅色界面"
     AppThemeMode.DARK -> "始终使用低亮度的深色界面"
 }

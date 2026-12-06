@@ -197,9 +197,9 @@ private fun WelcomePage(onNext: () -> Unit) {
             )
         }
         Spacer(Modifier.height(22.dp))
-        OnboardingKicker("手机变远程终端")
-        OnboardingHeading("把 Codex 带到手机上")
-        OnboardingLead("通过 SSH 连接家里的电脑。任务仍在电脑上执行，手机只负责查看、输入和审批。")
+        OnboardingKicker("平板变远程终端")
+        OnboardingHeading("把 Codex 带到平板上")
+        OnboardingLead("通过 SSH 连接家里的电脑。任务仍在电脑上执行，平板只负责三栏工作区、输入和审批。")
         Spacer(Modifier.height(22.dp))
         Text(
             "连接前确认",
@@ -226,7 +226,7 @@ private fun WelcomePage(onNext: () -> Unit) {
             Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
                 Text(
-                    "凭据只加密保存在这台手机。首次连接会显示 SSH 主机指纹，确认后才发送认证信息。",
+                    "凭据只加密保存在这台平板。首次连接会显示 SSH 主机指纹，确认后才发送认证信息。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -507,7 +507,7 @@ private fun PreferencesPage(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             DataSaverChoice(
                 title = "仅移动数据",
-                subtitle = "Wi‑Fi 保持完整体验，使用手机流量时自动省流。",
+                subtitle = "Wi‑Fi 保持完整体验，使用移动网络时自动省流。",
                 selected = state.dataSaverMode == DataSaverMode.CELLULAR,
                 badge = "推荐",
                 onClick = { onSelectMode(DataSaverMode.CELLULAR) },
@@ -546,7 +546,7 @@ private fun PreferencesPage(
         ) {
             Column(Modifier.padding(12.dp)) {
                 Text(
-                    "省流只影响手机侧",
+                    "省流只影响平板侧",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 )
                 Text(
@@ -591,7 +591,7 @@ private fun CustomDataSaverPage(
     ) {
         OnboardingKicker("自定义")
         OnboardingHeading("控制传输什么")
-        OnboardingLead("只影响手机拉取和显示，不会限制远端 Codex 执行任务或修改代码。")
+        OnboardingLead("只影响平板拉取和显示，不会限制远端 Codex 执行任务或修改代码。")
         Spacer(Modifier.height(14.dp))
         CustomDataSaverSettingsForm(
             settings = draft,

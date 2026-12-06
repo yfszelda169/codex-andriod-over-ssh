@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 
 internal val CompactWidthBreakpoint = 600.dp
 internal val ExpandedWidthBreakpoint = 840.dp
+internal val PadThreePaneBreakpoint = 1000.dp
 
 internal enum class ResponsiveLayoutMode {
     COMPACT,
@@ -27,3 +28,8 @@ internal val ResponsiveLayoutMode.sidebarWidth: Dp
         ResponsiveLayoutMode.MEDIUM -> 252.dp
         ResponsiveLayoutMode.EXPANDED -> 286.dp
     }
+
+internal fun isPadThreePaneWidth(width: Dp): Boolean = width >= PadThreePaneBreakpoint
+
+internal val PadToolPanelWidth: Dp = 380.dp
+internal val PadToolRailWidth: Dp = 52.dp

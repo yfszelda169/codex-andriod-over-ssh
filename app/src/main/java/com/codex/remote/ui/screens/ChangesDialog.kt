@@ -96,14 +96,6 @@ internal fun ChangesDialog(
     onRevert: (String, Boolean) -> Unit,
     onCommit: (String) -> Unit,
 ) {
-    var expandedPath by remember { mutableStateOf<String?>(null) }
-    var comments by remember { mutableStateOf(emptyList<ReviewLineComment>()) }
-    var commentTarget by remember { mutableStateOf<CommentTarget?>(null) }
-    var revertTarget by remember { mutableStateOf<RemoteChangedFile?>(null) }
-    var commitOpen by remember { mutableStateOf(false) }
-    var baseBranchMenuOpen by remember { mutableStateOf(false) }
-    val changes = state.changes
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -115,19 +107,57 @@ internal fun ChangesDialog(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            Column(
-                Modifier.fillMaxSize()
+            ChangesPanel(
+                state = state,
+                onDismiss = onDismiss,
+                onRefresh = onRefresh,
+                onStartReview = onStartReview,
+                onStage = onStage,
+                onUnstage = onUnstage,
+                onStageAll = onStageAll,
+                onRevert = onRevert,
+                onCommit = onCommit,
+                modifier = Modifier.fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(bottom = 56.dp),
-            ) {
+                    .navigationBarsPadding(),
+                onClose = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ChangesPanel(
+    state: AppUiState,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onStartReview: (ReviewTargetKind, String) -> Unit,
+    onStage: (String) -> Unit,
+    onUnstage: (String) -> Unit,
+    onStageAll: () -> Unit,
+    onRevert: (String, Boolean) -> Unit,
+    onCommit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+) {
+    var expandedPath by remember { mutableStateOf<String?>(null) }
+    var comments by remember { mutableStateOf(emptyList<ReviewLineComment>()) }
+    var commentTarget by remember { mutableStateOf<CommentTarget?>(null) }
+    var revertTarget by remember { mutableStateOf<RemoteChangedFile?>(null) }
+    var commitOpen by remember { mutableStateOf(false) }
+    var baseBranchMenuOpen by remember { mutableStateOf(false) }
+    val changes = state.changes
+
+    Column(modifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(60.dp)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭变更页面")
+                    if (onClose != null) {
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭变更页面")
+                        }
                     }
                     Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(21.dp))
                     Spacer(Modifier.width(9.dp))
@@ -311,8 +341,6 @@ internal fun ChangesDialog(
                         }
                     }
                 }
-            }
-        }
     }
 
     commentTarget?.let { target ->

@@ -24,4 +24,12 @@ class ResponsiveLayoutTest {
         assertEquals(252.dp, ResponsiveLayoutMode.MEDIUM.sidebarWidth)
         assertEquals(286.dp, ResponsiveLayoutMode.EXPANDED.sidebarWidth)
     }
+
+    @Test
+    fun padThreePaneLayoutStartsAtOneThousandDp() {
+        assertFalse(isPadThreePaneWidth(999.dp))
+        assertTrue(isPadThreePaneWidth(1000.dp))
+        assertEquals(380.dp, PadToolPanelWidth)
+        assertEquals(52.dp, PadToolRailWidth)
+    }
 }

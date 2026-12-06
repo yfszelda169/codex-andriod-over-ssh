@@ -9,6 +9,7 @@ import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.View
 import android.view.ViewGroup
+import android.view.KeyEvent
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
@@ -31,6 +32,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -118,12 +121,163 @@ class WorkspaceDeviceTest {
     }
 
     @Test
+    fun padWideLayoutShowsSidebarConversationAndToolPanel() {
+        show(mutableStateOf(baseState()))
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onNodeWithTag("pad-tool-panel").assertIsDisplayed()
+        val sidebar = composeRule.onNodeWithText("新任务").fetchSemanticsNode().boundsInRoot
+        val composer = composeRule.onNodeWithTag(COMPOSER_INPUT).fetchSemanticsNode().boundsInRoot
+        val toolPanel = composeRule.onNodeWithTag("pad-tool-panel").fetchSemanticsNode().boundsInRoot
+        assertTrue(sidebar.right < composer.left)
+        assertTrue(composer.right <= toolPanel.left)
+    }
+
+    @Test
+    fun padToolPanelCanCollapseToAnIconRail() {
+        show(mutableStateOf(baseState()))
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onNodeWithContentDescription("收起工具台").performClick()
+        composeRule.onAllNodesWithTag("pad-tool-panel").assertCountEquals(0)
+        composeRule.onNodeWithTag("pad-tool-rail").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("展开工具台").performClick()
+        composeRule.onNodeWithTag("pad-tool-panel").assertIsDisplayed()
+    }
+
+    @Test
+    fun padNarrowLayoutUsesToolPanelOverlay() {
+        show(mutableStateOf(baseState()))
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth < with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onNodeWithContentDescription("打开工具台").performClick()
+        composeRule.onNodeWithTag("pad-tool-panel").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("收起工具台").performClick()
+        composeRule.onAllNodesWithTag("pad-tool-panel").assertCountEquals(0)
+    }
+
+    @Test
+    fun padKeyboardShortcutsSwitchToolsAndEscapeCollapsesThePanel() {
+        show(mutableStateOf(baseState()))
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onRoot().performKeyPress(
+            ComposeKeyEvent(
+                KeyEvent(
+                    0,
+                    0,
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_T,
+                    0,
+                    KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON,
+                ),
+            ),
+        )
+        composeRule.onNodeWithText("终端").assertIsDisplayed()
+
+        composeRule.onRoot().performKeyPress(
+            ComposeKeyEvent(
+                KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE, 0, 0),
+            ),
+        )
+        composeRule.onAllNodesWithTag("pad-tool-panel").assertCountEquals(0)
+    }
+
+    @Test
+    fun padSideChatRendersTemporaryConversationAndSendsMessages() {
+        val callbacks = WorkspaceCallbacks()
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    padSideChatThreadId = "side-thread",
+                    padSideChatSourceThreadId = "thread-a",
+                    padSideChatSourceTitle = "Thread A",
+                    padSideChatCwd = "/workspace/demo",
+                    padSideChatTimeline = listOf(
+                        TimelineItem("side-u1", TimelineKind.USER, body = "临时问题"),
+                        TimelineItem("side-a1", TimelineKind.AGENT, body = "临时回答"),
+                    ),
+                ),
+            ),
+            callbacks = callbacks,
+        )
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onNodeWithTag("pad-side-chat-panel").assertIsDisplayed()
+        composeRule.onNodeWithText("临时问题").assertIsDisplayed()
+        composeRule.onNodeWithTag("pad-side-chat-item-side-a1").assertIsDisplayed()
+        captureScreenshot("pad-side-chat.png")
+        composeRule.onNodeWithTag("pad-side-chat-input").performTextInput("继续追问")
+        composeRule.onNodeWithTag("pad-side-chat-send").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("继续追问"), callbacks.padSideMessages)
+        }
+    }
+
+    @Test
+    fun padToolTabsRenderTerminalChangesAndMcpInline() {
+        show(
+            mutableStateOf(
+                baseState().copy(
+                    changes = RemoteChanges(
+                        cwd = "/workspace/demo",
+                        branch = "main",
+                        files = listOf(
+                            RemoteChangedFile(
+                                path = "src/Main.kt",
+                                status = " M",
+                                diff = "@@ -1 +1 @@\n-old\n+new",
+                            ),
+                        ),
+                    ),
+                    mcpServers = listOf(
+                        RemoteMcpServerStatus(
+                            name = "demo-mcp",
+                            authStatus = "loggedIn",
+                            toolCount = 1,
+                            resourceCount = 0,
+                            tools = listOf(
+                                RemoteMcpTool("search", "Search", "Search the server", "{}"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val rootWidth = composeRule.onRoot().fetchSemanticsNode().size.width
+        assumeTrue(rootWidth >= with(composeRule.density) { 1000.dp.toPx() })
+
+        composeRule.onNodeWithContentDescription("终端").performClick()
+        composeRule.onNodeWithText("终端").assertIsDisplayed()
+        captureScreenshot("pad-terminal-panel.png")
+
+        composeRule.onNodeWithContentDescription("Changes").performClick()
+        composeRule.onNodeWithText("Changes").assertIsDisplayed()
+        composeRule.onNodeWithText("src/Main.kt").assertIsDisplayed()
+        captureScreenshot("pad-changes-panel.png")
+
+        composeRule.onNodeWithContentDescription("MCP").performClick()
+        composeRule.onNodeWithText("MCP").assertIsDisplayed()
+        composeRule.onAllNodesWithText("demo-mcp")[0].assertIsDisplayed()
+        captureScreenshot("pad-mcp-panel.png")
+    }
+
+    @Test
     fun captureReadmeWorkspaceScreens() {
         show(mutableStateOf(readmeState()))
 
         captureScreenshot("04-workspace-chat.png")
-        composeRule.onNodeWithContentDescription("打开会话").performClick()
-        captureScreenshot("05-workspace-drawer.png")
+        if (composeRule.onAllNodesWithContentDescription("打开会话")
+                .fetchSemanticsNodes().isNotEmpty()
+        ) {
+            composeRule.onNodeWithContentDescription("打开会话").performClick()
+            captureScreenshot("05-workspace-drawer.png")
+        }
     }
 
     @Test
@@ -778,6 +932,11 @@ val answer = 42
                     onSend = callbacks.onSend,
                     onComposerSubmissionRestored = { callbacks.restoredSubmissions++ },
                     onStop = {},
+                    onOpenPadSideChat = {},
+                    onNewPadSideChat = {},
+                    onSendPadSideChat = { callbacks.padSideMessages += it },
+                    onStopPadSideChat = {},
+                    onPadSideChatApproval = { _, _ -> },
                     onCompactThread = {},
                     onForkThread = {},
                     onStartReview = { _, _ -> },
@@ -966,6 +1125,7 @@ private class WorkspaceCallbacks {
     var collaborationMode: String? = null
     var permissionMode: PermissionMode? = null
     val sentMessages = mutableListOf<Pair<String, Boolean>>()
+    val padSideMessages = mutableListOf<String>()
     var olderLoads: Int = 0
     var reconnects: Int = 0
     var connectionListOpens: Int = 0

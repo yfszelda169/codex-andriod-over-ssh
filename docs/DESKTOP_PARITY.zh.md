@@ -1,12 +1,12 @@
 # Desktop / 手机版功能对照
 
-对照对象：Codex Desktop 与 Codex over SSH Android `0.4.0`
+对照对象：Codex Desktop、Codex over SSH `0.5.0` 与 Codex Pad `0.1.0`
 
 状态：✅ 已有　◐ 部分支持　❌ 缺失
 
-## Pad 版增量（2026-12-02）
+## Pad 0.1.0 增量（2026-12-06）
 
-Pad 版在同一 APK 内新增了以下能力，原表仍保留手机版基线：
+Pad 版在独立 `pad` 分支和独立安装包中新增了以下能力，原表仍保留手机版基线：
 
 - 交互式终端：✅ PTY 终端、实时输出、stdin、快捷键和窗口尺寸同步。
 - Changes / Git 审查：◐ 完整页面、逐文件 diff、行内意见、暂存、提交、撤销、
@@ -16,7 +16,8 @@ Pad 版在同一 APK 内新增了以下能力，原表仍保留手机版基线�
   扩展式 elicitation。
 - 插件管理：◐ 市场浏览、安装、卸载；仍缺认证策略和分享管理。
 - Skills 管理：◐ 启停和详情；仍缺额外根目录管理。
-- 多窗口 / 分栏：◐ Pad 双栏工作区；仍缺真正的多窗口并行和第三栏。
+- 三栏工作区：✅ 会话栏、主对话和右侧工具台同时可见；仍不是 Desktop 多窗口并行。
+- 临时侧聊：✅ 使用 `thread/fork` 的 `ephemeral=true`，不写入主会话历史。
 
 ## 0.4.0 增量
 
@@ -36,7 +37,7 @@ Pad 版在同一 APK 内新增了以下能力，原表仍保留手机版基线�
 - Remote Control 配对与客户端管理。
 - Memories、Personality、Hooks 管理。
 - Connectors/Apps 浏览、实验功能开关、完整 config 编辑器。
-- Side chat、历史回合回滚、自动审查拒绝快捷操作。
+- 历史回合回滚、自动审查拒绝快捷操作。
 - 通知分组与免打扰时段、音频附件/听写/实时语音。
 - OpenSSH config、ProxyJump、SSH Agent/硬件 Key。
 - 插件认证策略/详情/分享，MCP 扩展式 elicitation。
@@ -79,7 +80,7 @@ Desktop 多窗口没有当前可用的 app-server 或 Android 公共接口，不
 | 插件认证策略、详情、分享 | ✅ | ❌ | 尚未接入 |
 | Skills 启停、额外目录、详情 | ✅ | ❌ | 手机版使用已安装 Skills，但不管理 |
 | Hooks 管理 | ✅ | ❌ | 尚未接入 |
-| Side chat / 临时会话 | ✅ | ❌ | 手机版因屏幕尺寸不做，Pad 版后续考虑 |
+| Side chat / 临时会话 | ✅ | ✅ | 手机版因屏幕尺寸不做；Pad 版使用 ephemeral fork |
 | Memories 管理 | ✅ | ◐ | 手机版有远端功能开关，没有 Desktop 的查看和管理界面 |
 | Personality 选择 | ✅ | ❌ | 尚未接入 |
 | 自动审查拒绝快捷操作 | ✅ | ❌ | 尚未接入 |

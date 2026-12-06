@@ -68,15 +68,6 @@ internal fun TerminalDialog(
     onSend: (String) -> Unit,
     onResize: (Int, Int) -> Unit,
 ) {
-    var input by remember { mutableStateOf("") }
-    val terminal = state.terminal
-    val output = remember(terminal.output) { stripTerminalControl(terminal.output) }
-    val scrollState = rememberScrollState()
-
-    LaunchedEffect(output) {
-        if (scrollState.maxValue > 0) scrollState.scrollTo(scrollState.maxValue)
-    }
-
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(
@@ -88,17 +79,53 @@ internal fun TerminalDialog(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            Column(
-                Modifier.fillMaxSize()
+            TerminalPanel(
+                state = state,
+                onStart = onStart,
+                onStop = onStop,
+                onClear = onClear,
+                onSend = onSend,
+                onResize = onResize,
+                modifier = Modifier.fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding(),
-            ) {
+                onClose = onClose,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TerminalPanel(
+    state: AppUiState,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
+    onSend: (String) -> Unit,
+    onResize: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+) {
+    var input by remember { mutableStateOf("") }
+    val terminal = state.terminal
+    val output = remember(terminal.output) { stripTerminalControl(terminal.output) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(output) {
+        if (scrollState.maxValue > 0) scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    Column(modifier) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "关闭终端")
+                if (onClose != null) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "关闭终端")
+                    }
+                } else {
+                    Spacer(Modifier.width(6.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     Text("终端", style = MaterialTheme.typography.titleMedium)
@@ -227,8 +254,6 @@ internal fun TerminalDialog(
                     }
                 }
             }
-            }
-        }
     }
 }
 

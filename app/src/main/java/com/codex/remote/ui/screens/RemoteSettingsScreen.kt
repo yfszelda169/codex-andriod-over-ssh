@@ -281,7 +281,7 @@ private fun RemoteSettingsForm(
             mcpState.keys.sorted().forEach { name ->
                 SwitchSetting(
                     title = name,
-                    subtitle = if ('.' in name) "名称含特殊字符，暂不支持手机修改" else null,
+                    subtitle = if ('.' in name) "名称含特殊字符，暂不支持在此设备修改" else null,
                     checked = mcpState[name] ?: true,
                     enabled = '.' !in name,
                     onCheckedChange = { mcpState[name] = it },
@@ -301,7 +301,7 @@ private fun RemoteSettingsForm(
             pluginState.keys.sorted().forEach { id ->
                 SwitchSetting(
                     title = id,
-                    subtitle = if ('.' in id) "名称含特殊字符，暂不支持手机修改" else null,
+                    subtitle = if ('.' in id) "名称含特殊字符，暂不支持在此设备修改" else null,
                     checked = pluginState[id] ?: true,
                     enabled = '.' !in id,
                     onCheckedChange = { pluginState[id] = it },

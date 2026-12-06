@@ -76,16 +76,6 @@ internal fun McpBrowserDialog(
     onCallTool: (String, String, String) -> Unit,
     onClearResult: () -> Unit,
 ) {
-    var selectedServerName by remember { mutableStateOf<String?>(null) }
-    var selectedTool by remember { mutableStateOf<RemoteMcpTool?>(null) }
-    var selectedResource by remember { mutableStateOf<RemoteMcpResource?>(null) }
-    LaunchedEffect(state.mcpServers) {
-        if (state.mcpServers.none { it.name == selectedServerName }) {
-            selectedServerName = state.mcpServers.firstOrNull()?.name
-        }
-    }
-    val selectedServer = state.mcpServers.firstOrNull { it.name == selectedServerName }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -97,17 +87,54 @@ internal fun McpBrowserDialog(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            Column(
-                Modifier.fillMaxSize()
+            McpPanel(
+                state = state,
+                onDismiss = onDismiss,
+                onRefresh = onRefresh,
+                onLogin = onLogin,
+                onReadResource = onReadResource,
+                onCallTool = onCallTool,
+                onClearResult = onClearResult,
+                modifier = Modifier.fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding(),
-            ) {
+                onClose = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun McpPanel(
+    state: AppUiState,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onLogin: (String) -> Unit,
+    onReadResource: (String, String) -> Unit,
+    onCallTool: (String, String, String) -> Unit,
+    onClearResult: () -> Unit,
+    modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+) {
+    var selectedServerName by remember { mutableStateOf<String?>(null) }
+    var selectedTool by remember { mutableStateOf<RemoteMcpTool?>(null) }
+    var selectedResource by remember { mutableStateOf<RemoteMcpResource?>(null) }
+    LaunchedEffect(state.mcpServers) {
+        if (state.mcpServers.none { it.name == selectedServerName }) {
+            selectedServerName = state.mcpServers.firstOrNull()?.name
+        }
+    }
+    val selectedServer = state.mcpServers.firstOrNull { it.name == selectedServerName }
+
+    Column(modifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Hub, contentDescription = "关闭 MCP")
+                    if (onClose != null) {
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Outlined.Hub, contentDescription = "关闭 MCP")
+                        }
                     }
                     Column(Modifier.weight(1f)) {
                         Text("MCP", style = MaterialTheme.typography.titleMedium)
@@ -201,8 +228,6 @@ internal fun McpBrowserDialog(
                         }
                     }
                 }
-            }
-        }
     }
 
     selectedTool?.let { tool ->

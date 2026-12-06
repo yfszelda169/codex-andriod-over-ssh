@@ -123,9 +123,23 @@ class ThreadListPaginationTest {
         assertEquals("user", fork.getValue("approvalsReviewer").jsonPrimitive.content)
         assertEquals("workspace-write", fork.getValue("permissions").jsonPrimitive.content)
         assertFalse(fork.containsKey("sandbox"))
+        assertFalse(fork.getValue("ephemeral").jsonPrimitive.content.toBoolean())
         assertEquals("inline", review.getValue("delivery").jsonPrimitive.content)
         assertEquals("baseBranch", review.getValue("target").jsonObject.getValue("type").jsonPrimitive.content)
         assertEquals("main", review.getValue("target").jsonObject.getValue("branch").jsonPrimitive.content)
+    }
+
+    @Test
+    fun sideChatForkIsMarkedEphemeral() {
+        val fork = CodexRpcClient.threadForkParams(
+            threadId = "thread-1",
+            cwd = "/srv/app",
+            model = "gpt-5.6-sol",
+            approvalPolicy = "on-request",
+            ephemeral = true,
+        )
+
+        assertTrue(fork.getValue("ephemeral").jsonPrimitive.content.toBoolean())
     }
 
     @Test

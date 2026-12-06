@@ -119,6 +119,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var didLoadInitialState = false
     private var activeTurnStartedAtMs: Long? = null
     private var activeTurnUserItemId: String? = null
+    private var padSideChatTurnStartedAtMs: Long? = null
+    private var padSideChatUserItemId: String? = null
     private var refreshThreadsJob: Job? = null
     private var accountModelsCache: AccountModelsCache? = null
     private var lastCachedTimeline: List<TimelineItem>? = null
@@ -1059,6 +1061,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 activeTurnId = null,
                 reviewThreadId = null,
                 pendingApproval = null,
+                padSideChatOpen = false,
+                padSideChatLoading = false,
+                padSideChatThreadId = null,
+                padSideChatTurnId = null,
+                padSideChatSourceThreadId = null,
+                padSideChatSourceTitle = "",
+                padSideChatCwd = null,
+                padSideChatTimeline = emptyList(),
+                padSideChatRunning = false,
+                padSideChatError = null,
+                padSideChatPendingApproval = null,
                 pendingHostKeyFingerprint = null,
             )
         }
@@ -1097,6 +1110,248 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    fun openPadSideChat() {
+        val state = _state.value
+        if (state.padSideChatThreadId != null) {
+            _state.update { it.copy(padSideChatOpen = true) }
+            return
+        }
+        if (state.padSideChatLoading) {
+            _state.update { it.copy(padSideChatOpen = true) }
+            return
+        }
+        forkPadSideChat()
+    }
+
+    fun startNewPadSideChat() {
+        padSideChatTurnStartedAtMs = null
+        padSideChatUserItemId = null
+        _state.update {
+            it.copy(
+                padSideChatOpen = true,
+                padSideChatLoading = false,
+                padSideChatThreadId = null,
+                padSideChatTurnId = null,
+                padSideChatSourceThreadId = null,
+                padSideChatSourceTitle = "",
+                padSideChatCwd = null,
+                padSideChatTimeline = emptyList(),
+                padSideChatRunning = false,
+                padSideChatError = null,
+                padSideChatPendingApproval = null,
+            )
+        }
+        forkPadSideChat()
+    }
+
+    private fun forkPadSideChat() {
+        val state = _state.value
+        val client = rpc
+        val sourceThread = state.threads.firstOrNull { it.id == state.selectedThreadId }
+        if (sourceThread == null) {
+            _state.update {
+                it.copy(
+                    padSideChatOpen = true,
+                    padSideChatError = "请先打开一个会话，再开始侧聊",
+                )
+            }
+            return
+        }
+        if (client == null) {
+            _state.update {
+                it.copy(
+                    padSideChatOpen = true,
+                    padSideChatError = "连接已断开，请重新连接后再开始侧聊",
+                )
+            }
+            return
+        }
+        val cwd = sourceThread.cwd.takeIf(String::isNotBlank)
+            ?: state.selectedProjectPath?.takeIf(String::isNotBlank)
+            ?: state.projectRoot
+        _state.update {
+            it.copy(
+                padSideChatOpen = true,
+                padSideChatLoading = true,
+                padSideChatError = null,
+                padSideChatSourceThreadId = sourceThread.id,
+                padSideChatSourceTitle = sourceThread.title,
+                padSideChatTimeline = emptyList(),
+                padSideChatRunning = false,
+                padSideChatTurnId = null,
+                padSideChatPendingApproval = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                client.forkThreadEphemeral(
+                    threadId = sourceThread.id,
+                    cwd = cwd,
+                    model = state.selectedModel,
+                    serviceTier = state.selectedServiceTier,
+                    approvalPolicy = state.approvalPolicy,
+                    approvalsReviewer = state.approvalsReviewer,
+                    permissionProfile = state.selectedPermissionProfile,
+                )
+            }.onSuccess { forked ->
+                _state.update {
+                    it.copy(
+                        padSideChatLoading = false,
+                        padSideChatThreadId = forked.thread.id,
+                        padSideChatSourceThreadId = sourceThread.id,
+                        padSideChatSourceTitle = forked.thread.title.ifBlank { sourceThread.title },
+                        padSideChatCwd = forked.session.cwd,
+                        padSideChatError = null,
+                    )
+                }
+            }.onFailure { error ->
+                Log.w("CodexRemote", "Unable to create Pad side chat", error)
+                if (error.isConnectionFailure()) {
+                    markConnectionLost(error)
+                    return@onFailure
+                }
+                _state.update {
+                    it.copy(
+                        padSideChatLoading = false,
+                        padSideChatError = friendlyError(error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closePadSideChat() {
+        _state.update { it.copy(padSideChatOpen = false) }
+    }
+
+    fun sendPadSideChat(text: String) {
+        val prompt = text.trim()
+        if (prompt.isEmpty()) return
+        val state = _state.value
+        if (state.padSideChatRunning) return
+        val client = rpc
+        val threadId = state.padSideChatThreadId
+        if (client == null || threadId == null) {
+            _state.update { it.copy(padSideChatError = "侧聊尚未就绪，请稍后重试") }
+            return
+        }
+        val model = state.selectedModel
+        if (model == null) {
+            _state.update { it.copy(padSideChatError = "远端没有返回可用模型") }
+            return
+        }
+        val cwd = state.padSideChatCwd
+            ?.takeIf(String::isNotBlank)
+            ?: state.threads.firstOrNull { it.id == state.selectedThreadId }?.cwd
+            ?: state.selectedProjectPath
+            ?: state.projectRoot
+        val collaborationMode = state.collaborationModes
+            .firstOrNull { it.mode == state.selectedCollaborationMode }
+        val localItemId = "pad-side-local-${UUID.randomUUID()}"
+        padSideChatUserItemId = localItemId
+        padSideChatTurnStartedAtMs = null
+        _state.update {
+            it.copy(
+                padSideChatTimeline = it.padSideChatTimeline + TimelineItem(
+                    id = localItemId,
+                    kind = TimelineKind.USER,
+                    body = prompt,
+                ),
+                padSideChatRunning = true,
+                padSideChatTurnId = null,
+                padSideChatError = null,
+                padSideChatPendingApproval = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                client.startTurn(
+                    threadId = threadId,
+                    text = prompt,
+                    cwd = cwd,
+                    model = model,
+                    reasoningEffort = state.selectedReasoningEffort,
+                    serviceTier = state.selectedServiceTier,
+                    approvalPolicy = state.approvalPolicy,
+                    approvalsReviewer = state.approvalsReviewer,
+                    permissionProfile = state.selectedPermissionProfile,
+                    collaborationMode = collaborationMode,
+                )
+            }.onSuccess { turnId ->
+                _state.update { current ->
+                    if (current.padSideChatThreadId != threadId) {
+                        current
+                    } else {
+                        current.copy(
+                            padSideChatTurnId = current.padSideChatTurnId ?: turnId,
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                Log.w("CodexRemote", "Unable to send Pad side chat message", error)
+                padSideChatTurnStartedAtMs = null
+                padSideChatUserItemId = null
+                if (error.isConnectionFailure()) {
+                    markConnectionLost(error)
+                    return@onFailure
+                }
+                _state.update { current ->
+                    if (current.padSideChatThreadId != threadId) {
+                        current
+                    } else {
+                        current.copy(
+                            padSideChatTimeline = current.padSideChatTimeline
+                                .filterNot { it.id == localItemId },
+                            padSideChatRunning = false,
+                            padSideChatTurnId = null,
+                            padSideChatError = friendlyError(error),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopPadSideChat() {
+        val state = _state.value
+        val client = rpc ?: return
+        val threadId = state.padSideChatThreadId ?: return
+        val turnId = state.padSideChatTurnId
+        if (turnId == null) {
+            _state.update { it.copy(padSideChatError = "正在同步侧聊任务，请稍后再试停止") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { client.interruptTurn(threadId, turnId) }
+                .onFailure { error ->
+                    _state.update { it.copy(padSideChatError = friendlyError(error)) }
+                }
+        }
+    }
+
+    fun respondToPadSideChatApproval(
+        decision: String,
+        answers: Map<String, List<String>> = emptyMap(),
+    ) {
+        val approval = _state.value.padSideChatPendingApproval ?: return
+        val client = rpc ?: return
+        viewModelScope.launch {
+            runCatching { client.respondToApproval(approval, decision, answers) }
+                .onSuccess {
+                    _state.update { state ->
+                        if (state.padSideChatPendingApproval?.requestId == approval.requestId) {
+                            state.copy(padSideChatPendingApproval = null)
+                        } else {
+                            state
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(padSideChatError = friendlyError(error)) }
+                }
         }
     }
 
@@ -3349,12 +3604,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         eventJob = viewModelScope.launch {
             client.events.collect { event ->
                 when (event) {
-                    is AppServerEvent.ItemUpsert -> upsertItem(event.threadId, event.item)
-                    is AppServerEvent.AgentDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.AGENT)
-                    is AppServerEvent.PlanDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.PLAN)
-                    is AppServerEvent.ReasoningDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.REASONING)
-                    is AppServerEvent.OutputDelta -> appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)
+                    is AppServerEvent.ItemUpsert -> {
+                        if (!upsertPadSideChatItem(event.threadId, event.item)) {
+                            upsertItem(event.threadId, event.item)
+                        }
+                    }
+                    is AppServerEvent.AgentDelta -> {
+                        if (!appendPadSideChatDelta(event.threadId, event.itemId, event.delta, TimelineKind.AGENT)) {
+                            appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.AGENT)
+                        }
+                    }
+                    is AppServerEvent.PlanDelta -> {
+                        if (!appendPadSideChatDelta(event.threadId, event.itemId, event.delta, TimelineKind.PLAN)) {
+                            appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.PLAN)
+                        }
+                    }
+                    is AppServerEvent.ReasoningDelta -> {
+                        if (!appendPadSideChatDelta(event.threadId, event.itemId, event.delta, TimelineKind.REASONING)) {
+                            appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.REASONING)
+                        }
+                    }
+                    is AppServerEvent.OutputDelta -> {
+                        if (!appendPadSideChatDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)) {
+                            appendDelta(event.threadId, event.itemId, event.delta, TimelineKind.COMMAND)
+                        }
+                    }
                     is AppServerEvent.TurnRunning -> {
+                        if (event.threadId != null && event.threadId == _state.value.padSideChatThreadId) {
+                            handlePadSideChatTurnRunning(event.threadId, event.running, event.turnId)
+                            return@collect
+                        }
                         if (!_state.value.acceptsThreadEvent(event.threadId)) return@collect
                         val wasRunning = _state.value.isTurnRunning
                         ConnectionKeepAliveService.setTurnActive(getApplication(), event.running)
@@ -3438,6 +3717,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     is AppServerEvent.Approval -> {
+                        if (event.threadId != null && event.threadId == _state.value.padSideChatThreadId) {
+                            _state.update { state ->
+                                if (state.padSideChatThreadId == event.threadId) {
+                                    state.copy(padSideChatPendingApproval = event.request)
+                                } else {
+                                    state
+                                }
+                            }
+                            return@collect
+                        }
                         val accepted = _state.value.acceptsThreadEvent(event.threadId)
                         if (accepted) {
                             _state.update { state -> state.copy(pendingApproval = event.request) }
@@ -3577,6 +3866,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     is AppServerEvent.Failure -> {
+                        if (event.threadId != null && event.threadId == _state.value.padSideChatThreadId) {
+                            padSideChatTurnStartedAtMs = null
+                            padSideChatUserItemId = null
+                            _state.update { state ->
+                                if (state.padSideChatThreadId != event.threadId) {
+                                    state
+                                } else {
+                                    state.copy(
+                                        padSideChatRunning = false,
+                                        padSideChatTurnId = null,
+                                        padSideChatPendingApproval = null,
+                                        padSideChatError = localizedErrorMessage(event.message),
+                                        padSideChatTimeline = state.padSideChatTimeline
+                                            .withRunningItemsCompleted(),
+                                    )
+                                }
+                            }
+                            return@collect
+                        }
                         if (event.fatal) {
                             client.close()
                             if (rpc === client) rpc = null
@@ -3596,6 +3904,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     isComposerCatalogLoading = false,
                                     isRestoringLastConnection = false,
                                     startupFailure = false,
+                                    padSideChatRunning = false,
+                                    padSideChatLoading = false,
+                                    padSideChatTurnId = null,
+                                    padSideChatPendingApproval = null,
+                                    padSideChatError = localizedErrorMessage(event.message),
+                                    padSideChatTimeline = state.padSideChatTimeline
+                                        .withRunningItemsCompleted(),
                                 )
                             }
                             viewModelScope.launch(Dispatchers.IO) {
@@ -3709,6 +4024,124 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 message.contains("unknown method", ignoreCase = true) ->
                 "远端 Codex 版本不支持 Goal，请先更新远端 Codex"
             else -> friendlyError(error)
+        }
+    }
+
+    private fun upsertPadSideChatItem(threadId: String?, item: TimelineItem): Boolean {
+        if (threadId == null || threadId != _state.value.padSideChatThreadId) return false
+        _state.update { state ->
+            if (state.padSideChatThreadId != threadId) return@update state
+            val index = state.padSideChatTimeline.indexOfFirst { it.id == item.id }
+            val localUserIndex = if (item.kind == TimelineKind.USER) {
+                state.padSideChatTimeline.indexOfLast {
+                    it.id.startsWith("pad-side-local-") &&
+                        it.kind == TimelineKind.USER &&
+                        it.body == item.body
+                }
+            } else {
+                -1
+            }
+            val previous = when {
+                index >= 0 -> state.padSideChatTimeline[index]
+                localUserIndex >= 0 -> state.padSideChatTimeline[localUserIndex]
+                else -> null
+            }
+            val merged = if (item.kind == TimelineKind.USER && previous?.durationMs != null) {
+                item.copy(durationMs = previous.durationMs)
+            } else {
+                item
+            }
+            if (item.kind == TimelineKind.USER && previous != null &&
+                padSideChatUserItemId == previous.id
+            ) {
+                padSideChatUserItemId = merged.id
+            }
+            val timeline = when {
+                index < 0 && localUserIndex >= 0 -> {
+                    state.padSideChatTimeline.toMutableList().also { it[localUserIndex] = merged }
+                }
+                index < 0 -> state.padSideChatTimeline + merged
+                else -> {
+                    state.padSideChatTimeline.toMutableList().also { it[index] = merged }
+                }
+            }
+            state.copy(padSideChatTimeline = timeline)
+        }
+        return true
+    }
+
+    private fun appendPadSideChatDelta(
+        threadId: String?,
+        id: String,
+        delta: String,
+        kind: TimelineKind,
+    ): Boolean {
+        if (threadId == null || threadId != _state.value.padSideChatThreadId) return false
+        _state.update { state ->
+            if (state.padSideChatThreadId != threadId) return@update state
+            val index = state.padSideChatTimeline.indexOfFirst { it.id == id }
+            val timeline = if (index < 0) {
+                state.padSideChatTimeline +
+                    TimelineItem(id, kind, body = delta, status = "inProgress")
+            } else {
+                state.padSideChatTimeline.toMutableList().also { items ->
+                    val current = items[index]
+                    items[index] = current.copy(body = current.body + delta)
+                }
+            }
+            state.copy(padSideChatTimeline = timeline)
+        }
+        return true
+    }
+
+    private fun handlePadSideChatTurnRunning(
+        threadId: String,
+        running: Boolean,
+        turnId: String?,
+    ) {
+        if (running) {
+            if (padSideChatTurnStartedAtMs == null) {
+                padSideChatTurnStartedAtMs = SystemClock.elapsedRealtime()
+            }
+            if (padSideChatUserItemId == null) {
+                padSideChatUserItemId = _state.value.padSideChatTimeline
+                    .lastOrNull { it.kind == TimelineKind.USER }
+                    ?.id
+            }
+        }
+        val durationMs = if (!running) {
+            padSideChatTurnStartedAtMs?.let {
+                (SystemClock.elapsedRealtime() - it).coerceAtLeast(0)
+            }
+        } else {
+            null
+        }
+        val completedUserItemId = padSideChatUserItemId
+        _state.update { state ->
+            if (state.padSideChatThreadId != threadId) return@update state
+            val timeline = if (running) {
+                state.padSideChatTimeline
+            } else {
+                state.padSideChatTimeline
+                    .map { item ->
+                        if (durationMs != null && item.id == completedUserItemId) {
+                            item.copy(durationMs = durationMs)
+                        } else {
+                            item
+                        }
+                    }
+                    .withRunningItemsCompleted()
+            }
+            state.copy(
+                padSideChatRunning = running,
+                padSideChatTurnId = if (running) turnId ?: state.padSideChatTurnId else null,
+                padSideChatPendingApproval = if (running) state.padSideChatPendingApproval else null,
+                padSideChatTimeline = timeline,
+            )
+        }
+        if (!running) {
+            padSideChatTurnStartedAtMs = null
+            padSideChatUserItemId = null
         }
     }
 
@@ -4197,6 +4630,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 activeTurnId = null,
                 reviewThreadId = null,
                 timeline = state.timeline.withRunningItemsCompleted(),
+                padSideChatRunning = false,
+                padSideChatLoading = false,
+                padSideChatTurnId = null,
+                padSideChatPendingApproval = null,
+                padSideChatError = message,
+                padSideChatTimeline = state.padSideChatTimeline.withRunningItemsCompleted(),
                 isBusy = false,
                 isComposerCatalogLoading = false,
                 isRestoringLastConnection = false,

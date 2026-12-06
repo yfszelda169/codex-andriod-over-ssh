@@ -1,54 +1,69 @@
-# Android 平板适配
+# Pad 布局与交互
 
-状态：第一版基础适配已完成
+状态：Pad `0.1.0` 已实现并完成平板模拟器验证。
 
-目标是在同一个 APK 内根据窗口宽度切换手机和平板布局，不维护独立 Pad 分支。
+Pad 版从 Codex over SSH `0.5.0` 分出独立 `pad` 分支，使用独立包名
+`com.codex.remote.pad`，不与手机版共用安装包或版本号。
 
 ## 断点
 
 | 可用宽度 | 布局 |
 | --- | --- |
-| `< 600dp` | 手机布局，会话列表使用抽屉 |
-| `600–839dp` | 平板紧凑双栏，左侧会话栏固定 252dp |
-| `>= 840dp` | 平板宽双栏，左侧会话栏固定 286dp |
+| `< 600dp` | 单栏对话，会话列表使用抽屉 |
+| `600–999dp` | 左侧会话栏 + 主对话；工具台通过右上角按钮覆盖打开 |
+| `>= 1000dp` | 左侧会话栏 + 主对话 + 右侧工具台 |
 
-断点逻辑位于 `ui/layout/ResponsiveLayout.kt`，由 `WorkspaceScreen` 根据
-`BoxWithConstraints` 的可用宽度选择布局。窗口旋转、分屏和自由窗口缩放都会重新计算。
+三栏断点为 `1000dp`，逻辑位于
+`ui/layout/ResponsiveLayout.kt`。窗口旋转、分屏和自由窗口缩放都会重新计算。
 
-## 工作区
+## 三栏规格
 
-- 双栏模式下会话列表与对话同时可见，不再需要先打开抽屉。
-- 对话正文保持 820dp 阅读宽度，输入区保持 840dp，避免在 13 英寸平板上被拉得过宽。
-- 手机布局和抽屉行为保持不变。
+- 左侧会话栏沿用 `286dp`。
+- 右侧工具台 `380dp`，收起后为 `52dp` 图标栏。
+- 中间对话保持适合阅读的最大宽度，输入区不会被三栏拉满。
+- 每个栏位独立处理状态栏和导航栏安全区。
+- 窄屏只隐藏常驻栏，不删除功能；工具台以右侧覆盖层呈现。
 
-## 设置与状态
+## 右侧工具台
 
-- 设置页在 `>= 840dp` 时使用双列卡片；窄屏保持单列。
-- 会话搜索、滚动位置、重命名/归档/删除确认、Goal、Review、MCP、状态和反馈弹窗
-  使用 `rememberSaveable`，旋转屏幕或改变分屏尺寸后可恢复。
+| 工具 | 实现 |
+| --- | --- |
+| 侧聊 | `thread/fork` + `ephemeral=true`，使用独立临时 thread id 分流事件 |
+| 终端 | PTY、实时输出、stdin、快捷键、停止、清屏和尺寸同步 |
+| Changes | 逐文件 diff、行内评论、暂存、提交、撤销和基线审查 |
+| MCP | 服务器、工具、资源、OAuth、资源读取和工具调用 |
 
-## Pad 工具台
+侧聊拥有独立的状态机：
 
-- 交互式终端：通过 `command/exec` 的 PTY 模式运行远端 shell，支持实时输出、
-  stdin、Ctrl+C、Tab、方向键、清屏、停止和窗口尺寸同步。
-- Changes：完整页面展示 Git 分支、逐文件 diff、行内意见和发起审查；目前还没有
-  commit/revert 快捷操作。
-- 文件搜索：输入 `@` 直接调用远端 `fuzzyFileSearch`，插入工作区文件引用。
-- MCP 浏览器：列出服务器、工具、资源；读取资源、用 JSON 参数调用工具，HTML
-  资源在 WebView 中渲染。
-- Skills 与插件：Skills 可启停；插件可查看已安装项、浏览市场、安装和卸载。
+- `padSideChatThreadId` 保存临时线程。
+- `padSideChatTurnId` 保存当前回合。
+- 侧聊的文本、审批和运行状态不会写入主会话 timeline。
+- 主线程与侧聊可以同时运行，事件按 thread id 分流。
+- 关闭面板不会删除临时线程；断线后临时线程不可恢复。
+
+## 键盘
+
+工作区根节点使用 `onPreviewKeyEvent`，支持：
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `Ctrl+N` | 新建任务 |
+| `Ctrl+,` | 设置 |
+| `Ctrl+Shift+T` | 工具台切到终端 |
+| `Ctrl+Shift+H` | 工具台切到侧聊 |
+| `Ctrl+Shift+C` | 工具台切到 Changes |
+| `Ctrl+Shift+M` | 工具台切到 MCP |
+| `Esc` | 收起工具台；窄屏时关闭覆盖层 |
+
+Compose 默认焦点遍历继续负责输入框和按钮之间的 Tab 移动。
 
 ## 已验证
 
-- `:app:compileDebugKotlin`
-- `:app:assembleDebug`
-- `ResponsiveLayoutTest`
-- `WorkspaceBehaviorTest`
-- 2560×1600、320dpi（1280×800dp）平板模拟器上的双栏仪器测试
-- 同一平板模拟器上的终端、MCP、Skills/插件仪器测试
+- `:app:testDebugUnitTest`
+- `:app:connectedDebugAndroidTest`（`CodexRemote_Tablet`）
+- Pad 三栏边界、工具台收起/展开、窄屏覆盖层
+- 侧聊消息渲染与发送
+- 终端、Changes、MCP 内嵌渲染
+- 外接键盘快捷键与 `Esc`
 
-## 后续
-
-- 在宽屏右侧增加 Changes、终端或 MCP 上下文面板。
-- 增加外接键盘快捷键、焦点导航和触控板 hover 状态。
-- 使用官方 `WindowSizeClass` / adaptive 组件覆盖更细的折叠屏和自由窗口姿态。
+验证设备为 `2560×1600`、`320dpi`（横屏 `1280×800dp`）Android 平板模拟器。

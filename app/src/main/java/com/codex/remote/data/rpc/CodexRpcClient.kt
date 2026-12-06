@@ -694,6 +694,46 @@ class CodexRpcClient(
         )
     }
 
+    suspend fun forkThreadEphemeral(
+        threadId: String,
+        cwd: String,
+        model: String?,
+        serviceTier: String?,
+        approvalPolicy: String,
+        approvalsReviewer: String,
+        permissionProfile: String?,
+    ): ForkedRemoteThread {
+        val result = request(
+            "thread/fork",
+            threadForkParams(
+                threadId = threadId,
+                cwd = cwd,
+                model = model,
+                serviceTier = serviceTier,
+                approvalPolicy = approvalPolicy,
+                approvalsReviewer = approvalsReviewer,
+                permissionProfile = permissionProfile,
+                ephemeral = true,
+            ),
+        )
+        val threadElement = result["thread"] ?: throw RpcException("thread/fork 未返回 thread")
+        val thread = parseThread(threadElement) ?: throw RpcException("thread/fork 返回了无效 thread")
+        return ForkedRemoteThread(
+            thread = thread,
+            session = RemoteThreadSession(
+                timeline = emptyList(),
+                model = result.string("model") ?: model,
+                reasoningEffort = result.string("reasoningEffort"),
+                serviceTier = result.string("serviceTier") ?: serviceTier,
+                cwd = result.string("cwd") ?: thread.cwd.ifBlank { cwd },
+                collaborationMode = result.obj("collaborationMode")?.string("mode"),
+                approvalPolicy = result.string("approvalPolicy") ?: approvalPolicy,
+                approvalsReviewer = result.string("approvalsReviewer") ?: approvalsReviewer,
+                permissionProfile = result.obj("activePermissionProfile")?.string("id") ?: permissionProfile,
+            ),
+        )
+    }
+
     suspend fun startReview(
         threadId: String,
         targetKind: ReviewTargetKind,
@@ -1534,6 +1574,7 @@ class CodexRpcClient(
             approvalPolicy: String,
             approvalsReviewer: String = "user",
             permissionProfile: String? = null,
+            ephemeral: Boolean = false,
         ): JsonObject = buildJsonObject {
             put("threadId", threadId)
             if (cwd.isNotBlank()) put("cwd", cwd)
@@ -1545,7 +1586,7 @@ class CodexRpcClient(
                 put("sandbox", if (approvalPolicy == "never") "danger-full-access" else "workspace-write")
             }
             else put("permissions", permissionProfile)
-            put("ephemeral", false)
+            put("ephemeral", ephemeral)
         }
 
         internal fun reviewStartParams(

@@ -26,11 +26,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.codex.remote"
+        applicationId = "com.codex.remote.pad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.5.0"
+        versionCode = 1
+        versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

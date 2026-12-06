@@ -113,7 +113,7 @@ internal fun CustomDataSaverSettingsForm(
             )
             DataSaverNumberRow(
                 title = "文件上传大小上限",
-                subtitle = "单个文件从手机上传到远端的最大值",
+                subtitle = "单个文件从平板上传到远端的最大值",
                 value = normalized.uploadFileLimitMb,
                 range = 1..200,
                 suffix = "MB",
