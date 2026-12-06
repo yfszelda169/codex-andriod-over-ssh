@@ -99,7 +99,18 @@ Side chat creates a temporary thread from the current main conversation context.
 > - If WireGuard is used in mainland China, the Codex host must also be in mainland China.
 > - Do not expose SSH port 22 directly to the public internet.
 
-### 1. Host requirements
+### 1. One-click host setup (recommended)
+
+Windows and macOS users can prepare the Pad host with **Codex Remote Helper**:
+
+- Open [Codex Remote Helper](https://github.com/yfszelda169/codex-remote-helper), download the build for your platform, and run it.
+- Click **Prepare**.
+- The Helper checks and, when needed, installs Codex, enables SSH and SFTP, starts the official `app-server` daemon, and shows the host, port, username, and host fingerprint.
+- To create a connection key, click **Generate phone key**, copy the `.key` file from Downloads to the tablet, and choose **Read from key file** in Pad.
+
+The Helper console listens only on `127.0.0.1` and never sends the private key over the network. If you do not have a desktop or prefer manual setup, continue with the steps below.
+
+### 2. Host requirements
 
 - macOS or Linux (recommended), or a working Windows OpenSSH setup.
 - OpenSSH Server with password or PEM/OpenSSH private-key authentication.
@@ -113,11 +124,11 @@ codex --version
 codex app-server proxy --help
 ```
 
-### 2. Install
+### 3. Install
 
 Pad `0.1.0` uses the standalone package `codex-pad-0.1.0-release.apk`. It appears as **Codex Pad** and does not replace the phone edition. This branch does not yet have a GitHub Release, so build the APK using “Build from source” for now.
 
-### 3. Connect and start
+### 4. Connect and start
 
 Enter the host, SSH port, username, and either a password or an OpenSSH/PEM private key.
 
