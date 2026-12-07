@@ -7,6 +7,8 @@
 [**中文**](README.md) | [English](README.en.md)
 
 > 当前版本：`0.5.0`
+>
+> [隐私政策](PRIVACY.md)
 
 [![Android CI](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml/badge.svg)](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml)
 [![GitHub release](https://img.shields.io/github/v/release/yfszelda169/codex-andriod-over-ssh)](https://github.com/yfszelda169/codex-andriod-over-ssh/releases)

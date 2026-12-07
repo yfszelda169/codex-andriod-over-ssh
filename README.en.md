@@ -7,6 +7,8 @@ Your phone handles viewing, composing, files, and approvals. Code, credentials, 
 [中文](README.md) | [**English**](README.en.md)
 
 > Current version: `0.5.0`
+>
+> [Privacy Policy](PRIVACY.md)
 
 [![Android CI](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml/badge.svg)](https://github.com/yfszelda169/codex-andriod-over-ssh/actions/workflows/android.yml)
 [![GitHub release](https://img.shields.io/github/v/release/yfszelda169/codex-andriod-over-ssh)](https://github.com/yfszelda169/codex-andriod-over-ssh/releases)
